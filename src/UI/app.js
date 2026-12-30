@@ -390,6 +390,119 @@
     });
   };
 
+  // Batch Unlock Flag Galeri/CG langsung di Save Editor
+  document.getElementById("btnBatchUnlockSave").onclick = function () {
+    if (!state.currentDoc) return;
+    api("/api/save/batch-unlock-gallery", { documentId: state.currentDoc.documentId }).then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      var count = res.unlockedCount || 0;
+      if (count === 0) {
+        notify("Tidak ditemukan flag CG/Galeri yang masih terkunci di file ini (atau semua sudah terbuka).");
+        return;
+      }
+      var upd = res.updates || {};
+      for (var k in upd) {
+        if (upd.hasOwnProperty(k)) state.edits[k] = upd[k];
+      }
+      state.editMode = "all";
+      document.getElementById("btnModeAll").classList.add("active");
+      document.getElementById("btnModeSmart").classList.remove("active");
+      renderFieldsList();
+      notify(count + " flag Galeri/CG/Switch dicentang! Klik 'Simpan Perubahan' untuk menyimpan.");
+    });
+  };
+
+  // =========================================================================
+  // MENU BUKA GALERI & CG (REN'PY, RPG MAKER, TYRANOSCRIPT, UNITY REGISTRY)
+  // =========================================================================
+  var currentInspectedFolder = "";
+
+  function inspectSelectedGameFolder(folderPath) {
+    if (!folderPath) { notify("Pilih atau isi lokasi folder game dulu.", true); return; }
+    api("/api/gallery/inspect-folder", { folderPath: folderPath }).then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      currentInspectedFolder = res.folderPath;
+      document.getElementById("galleryInspectCard").classList.remove("hidden");
+      document.getElementById("lblGalGameName").textContent = res.gameName;
+      document.getElementById("lblGalEngine").textContent = res.engineBadge;
+      document.getElementById("lblGalSummary").textContent = res.summary;
+      document.getElementById("lblGalTarget").textContent = "Target: " + res.targetPath;
+
+      var btnRem = document.getElementById("btnRemoveRenpyUnlock");
+      btnRem.classList.toggle("hidden", !(res.engineId === "renpy" && res.unlockerActive));
+    });
+  }
+
+  document.getElementById("btnBrowseGalleryFolder").onclick = function () {
+    api("/api/save/browse-folder").then(function (r) {
+      if (r.ok && r.folderPath) {
+        document.getElementById("inpGalleryFolder").value = r.folderPath;
+        inspectSelectedGameFolder(r.folderPath);
+      }
+    });
+  };
+
+  document.getElementById("btnCheckGalleryFolder").onclick = function () {
+    inspectSelectedGameFolder(document.getElementById("inpGalleryFolder").value.trim());
+  };
+
+  document.getElementById("btnRunFolderUnlock").onclick = function () {
+    var folder = currentInspectedFolder || document.getElementById("inpGalleryFolder").value.trim();
+    if (!folder) return;
+    api("/api/gallery/unlock-folder", { folderPath: folder, remove: false }).then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      notify(res.message);
+      inspectSelectedGameFolder(folder);
+    });
+  };
+
+  document.getElementById("btnRemoveRenpyUnlock").onclick = function () {
+    if (!currentInspectedFolder) return;
+    api("/api/gallery/unlock-folder", { folderPath: currentInspectedFolder, remove: true }).then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      notify(res.message);
+      inspectSelectedGameFolder(currentInspectedFolder);
+    });
+  };
+
+  document.getElementById("btnScanUnityReg").onclick = function () {
+    api("/api/gallery/unity-registry").then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      var box = document.getElementById("unityRegistryList");
+      box.innerHTML = "";
+      var games = res.games || [];
+      if (games.length === 0) {
+        box.innerHTML = '<div class="empty-note">Tidak ditemukan data game Unity di Registry Windows kamu.</div>';
+        return;
+      }
+      var grp = document.createElement("div");
+      grp.className = "game-group";
+      games.forEach(function (g) {
+        var row = document.createElement("div");
+        row.className = "save-item-row";
+        row.innerHTML =
+          '<div class="save-item-main">' +
+            '<div class="save-item-name">' +
+              '<span>' + esc(g.gameTitle) + '</span>' +
+              '<span class="tag">' + esc(g.studio) + '</span>' +
+              (g.unlockFlagCount > 0 ? ('<span class="tag tag-green">' + g.unlockFlagCount + ' flag galeri/unlock</span>') : '') +
+            '</div>' +
+            '<div class="path-text">HKCU\\' + esc(g.registrySubKey) + ' (' + g.totalKeys + ' data)</div>' +
+          '</div>' +
+          '<button class="btn btn-sm btn-primary">Buka Flag Unlock</button>';
+
+        row.querySelector("button").onclick = function () {
+          api("/api/gallery/unlock-registry", { registrySubKey: g.registrySubKey }).then(function (u) {
+            if (!u.ok) { notify(u.error, true); return; }
+            notify(u.message);
+          });
+        };
+        grp.appendChild(row);
+      });
+      box.appendChild(grp);
+    });
+  };
+
   // =========================================================================
   // MENU 2: LIVE TRAINER — PILIH GAME DULU -> PANEL CHEAT BERSIH
   // =========================================================================
