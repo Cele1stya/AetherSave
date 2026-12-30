@@ -27,6 +27,7 @@ namespace AetherSave.Server
         private readonly UniversalSaveEngine _saveEngine;
         private readonly MemoryTrainerEngine _trainerEngine;
         private readonly TimeMachineEngine _timeMachine;
+        private readonly GalleryUnlockerEngine _galleryEngine;
         private bool _running;
         private Thread _serverThread;
         public Action OnShutdownRequested;
@@ -40,7 +41,8 @@ namespace AetherSave.Server
             List<GameProfile> profiles,
             UniversalSaveEngine saveEngine,
             MemoryTrainerEngine trainerEngine,
-            TimeMachineEngine timeMachine)
+            TimeMachineEngine timeMachine,
+            GalleryUnlockerEngine galleryEngine)
         {
             _port = port;
             _uiRoot = uiRoot;
@@ -50,6 +52,7 @@ namespace AetherSave.Server
             _saveEngine = saveEngine;
             _trainerEngine = trainerEngine;
             _timeMachine = timeMachine;
+            _galleryEngine = galleryEngine;
 
             _listener = new TcpListener(IPAddress.Loopback, _port);
         }
@@ -357,6 +360,63 @@ namespace AetherSave.Server
                 res["message"] = !string.IsNullOrEmpty(key)
                     ? ("Success! Extracted ES3 encryption password: " + key)
                     : "No matching ES3 key found in that folder.";
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/save/batch-unlock-gallery")
+            {
+                string docId = GetStr(body, "documentId");
+                SaveDocument existing = _saveEngine.GetLoadedDocument(docId);
+                if (existing == null) throw new InvalidOperationException("Pilih file save terlebih dahulu.");
+
+                Dictionary<string, string> updates = _galleryEngine.BatchFindGalleryUnlockUpdates(existing);
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["unlockedCount"] = updates.Count;
+                res["updates"] = updates;
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/gallery/inspect-folder")
+            {
+                string folder = Environment.ExpandEnvironmentVariables(GetStr(body, "folderPath"));
+                Dictionary<string, object> info = _galleryEngine.InspectGameFolder(folder);
+                info["ok"] = true;
+                WriteJsonResponse(ns, 200, info);
+                return;
+            }
+
+            if (path == "/api/gallery/unlock-folder")
+            {
+                string folder = Environment.ExpandEnvironmentVariables(GetStr(body, "folderPath"));
+                bool remove = GetBool(body, "remove");
+                Dictionary<string, object> outRes = _galleryEngine.ExecuteFolderUnlock(folder, remove);
+                WriteJsonResponse(ns, 200, outRes);
+                return;
+            }
+
+            if (path == "/api/gallery/unity-registry")
+            {
+                List<Dictionary<string, object>> regGames = _galleryEngine.ScanUnityRegistryGames();
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["games"] = regGames;
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/gallery/unlock-registry")
+            {
+                string subKey = GetStr(body, "registrySubKey");
+                int count = _galleryEngine.UnlockUnityRegistryFlags(subKey, _stagingDir);
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["unlockedCount"] = count;
+                res["message"] = count > 0
+                    ? ("Berhasil membuka " + count + " flag Galeri/Unlock di Registry game ini!")
+                    : "Semua flag Galeri di Registry sudah bernilai aktif (atau game ini menyimpan galeri di file save).";
                 WriteJsonResponse(ns, 200, res);
                 return;
             }
