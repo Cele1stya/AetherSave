@@ -19,9 +19,10 @@ Traditional save editors only display raw JSON trees and fail completely on **ch
 **AetherSave Studio** combines **three engines into one ~86 KB zero-dependency Windows `.exe`** with a modern Obsidian Glassmorphism UI:
 
 1. **Multi-Engine Universal Save Editor** — Unpacks, classifies, edits, and losslessly repacks saves across thousands of Unity, Unreal Engine 4/5, RPG Maker, Godot, and indie games.
-2. **Smart Auto-Trainer Cards** — Automatically detects gamer stats (`Gold`, `Haul`, `Health`, `Stamina`, `Level`, `ODM Gas`, `Blades`, `Upgrades`) and turns them into 1-click `[MAX]` and `[+Boost]` trainer cards.
-3. **Win64 Live Process Memory Trainer (`F1`–`F8`)** — High-speed `VirtualQueryEx` + `Read/WriteProcessMemory` scanner, AOB wildcard pattern matcher, and 50ms value freezer with global in-game hotkeys and audio cues.
-4. **Time-Machine Permadeath & Checksum Guard (`F5` / `F9`)** — Instant SHA-256 verified directory/file snapshots. Press `F5` inside any roguelike or permadeath game to Quick-Save, and `F9` to Rewind Time.
+2. **1-Click Gallery, CG & Scene Replay Unlocker (`v1.2+`)** — Automatically unlocks Title-Screen CG Galleries, Memory/Recollection Rooms, and Scene Replays across **Ren'Py (6/7/8)**, **RPG Maker MV & MZ (`global.rpgsave` + switches)**, **TyranoScript (`*_sf.sav`)**, **Unity Windows Registry (`PlayerPrefs`)**, and any loaded save file!
+3. **Smart Auto-Trainer Cards** — Automatically detects gamer stats (`Gold`, `Haul`, `Health`, `Stamina`, `Level`, `ODM Gas`, `Blades`, `Upgrades`) and turns them into 1-click `[MAX]` and `[+Boost]` trainer cards.
+4. **Win64 Live Process Memory Trainer (`F1`–`F8`)** — High-speed `VirtualQueryEx` + `Read/WriteProcessMemory` scanner, AOB wildcard pattern matcher, and 50ms value freezer with global in-game hotkeys and audio cues.
+5. **Time-Machine Permadeath & Checksum Guard (`F5` / `F9`)** — Instant SHA-256 verified directory/file snapshots. Press `F5` inside any roguelike or permadeath game to Quick-Save, and `F9` to Rewind Time.
 
 ---
 
