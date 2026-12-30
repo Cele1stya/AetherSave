@@ -236,7 +236,7 @@ namespace AetherSave.Engines
                     bool isWritableData = (protBase == PAGE_READWRITE || protBase == PAGE_WRITECOPY ||
                                            protBase == PAGE_EXECUTE_READWRITE || protBase == PAGE_EXECUTE_WRITECOPY);
 
-                    if (isCommitted && !isGuarded && isWritableData && regionSize <= 128 * 1024 * 1024)
+                    if (isCommitted && !isGuarded && isWritableData && regionSize <= 1024L * 1024L * 1024L)
                     {
                         long offset = 0;
                         while (offset < regionSize && found.Count < MaxStoredCandidates)
