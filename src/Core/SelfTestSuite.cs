@@ -235,6 +235,46 @@ namespace AetherSave.Core
                 failed++;
             }
 
+            // TEST 6: Multi-Engine Gallery & CG Unlocker (Ren'Py + RPG Maker MV Global/Recollection)
+            try
+            {
+                GalleryUnlockerEngine galEngine = new GalleryUnlockerEngine(timeMachine);
+
+                // 6A: Mock Ren'Py folder
+                string renpyMock = Path.Combine(tempDir, "MockRenpyVN");
+                Directory.CreateDirectory(Path.Combine(renpyMock, "game"));
+                File.WriteAllBytes(Path.Combine(renpyMock, "game", "archive.rpa"), new byte[] { 0x52, 0x50, 0x41 });
+
+                Dictionary<string, object> renpyInfo = galEngine.InspectGameFolder(renpyMock);
+                Assert(Convert.ToString(renpyInfo["engineId"]) == "renpy", "Failed to detect Ren'Py game structure");
+                galEngine.ExecuteFolderUnlock(renpyMock, false);
+                Assert(File.Exists(Path.Combine(renpyMock, "game", "zz_aethersave_gallery_unlock.rpy")), "Ren'Py unlocker .rpy not installed");
+                galEngine.ExecuteFolderUnlock(renpyMock, true);
+                Assert(!File.Exists(Path.Combine(renpyMock, "game", "zz_aethersave_gallery_unlock.rpy")), "Ren'Py unlocker .rpy not removed cleanly");
+
+                // 6B: Mock RPG Maker MV folder with global.rpgsave & System.json
+                string mvMock = Path.Combine(tempDir, "MockRpgMakerMV");
+                Directory.CreateDirectory(Path.Combine(mvMock, "www", "data"));
+                Directory.CreateDirectory(Path.Combine(mvMock, "www", "save"));
+                File.WriteAllText(Path.Combine(mvMock, "www", "data", "System.json"), "{\"switches\":[\"\",\"SW1\",\"CG1\",\"CG2\",\"CG3\"]}");
+                File.WriteAllText(Path.Combine(mvMock, "www", "save", "global.rpgsave"), LzString.CompressToBase64("{\"cg_01\":false,\"gallery_room\":false}"));
+                File.WriteAllText(Path.Combine(mvMock, "www", "save", "file1.rpgsave"), LzString.CompressToBase64("{\"switches\":{\"_data\":[null,false,false]}}"));
+
+                galEngine.ExecuteFolderUnlock(mvMock, false);
+                string decGlobal = LzString.DecompressFromBase64(File.ReadAllText(Path.Combine(mvMock, "www", "save", "global.rpgsave")));
+                string decSlot = LzString.DecompressFromBase64(File.ReadAllText(Path.Combine(mvMock, "www", "save", "file1.rpgsave")));
+                Assert(decGlobal.Contains("\"cg_01\":true") && decGlobal.Contains("\"gallery_room\":true"), "RPG Maker global gallery flags not unlocked");
+                Assert(!decSlot.Contains("false"), "RPG Maker recollection switches not unlocked");
+
+                Console.WriteLine("[PASS] Test 6: Multi-Engine Gallery & CG Unlocker (Ren'Py Script + RPG Maker Global/Switches)");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[FAIL] Test 6 (Gallery Unlocker): " + ex.Message);
+                failed++;
+            }
+
             timeMachine.Dispose();
             try { Directory.Delete(tempDir, true); } catch { }
 
