@@ -31,11 +31,10 @@ jobs:
             throw "Self-test suite failed!"
           }
 
-      - name: Generate Demo Sandbox Saves & Package Portable ZIP
+      - name: Package Portable ZIP
         shell: pwsh
         run: |
-          & ./dist/AetherSave.exe --generate-samples | Out-String | Write-Host
-          Compress-Archive -Path ./dist/* -DestinationPath ./AetherSave-Portable-win-x64.zip -Force
+          Compress-Archive -Path ./dist/AetherSave.exe -DestinationPath ./AetherSave-Portable-win-x64.zip -Force
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
