@@ -250,29 +250,6 @@ namespace AetherSave.Server
             if (path == "/api/discover")
             {
                 List<Dictionary<string, object>> found = ProfileManager.AutoDiscoverLocalSaves(_profiles);
-                string samplesDir = Path.GetFullPath(Path.Combine(_uiRoot, "..", "..", "samples"));
-                if (!Directory.Exists(samplesDir))
-                    samplesDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "samples");
-
-                if (Directory.Exists(samplesDir))
-                {
-                    string[] sampleFiles = Directory.GetFiles(samplesDir);
-                    for (int i = 0; i < sampleFiles.Length; i++)
-                    {
-                        FileInfo fi = new FileInfo(sampleFiles[i]);
-                        Dictionary<string, object> s = new Dictionary<string, object>();
-                        s["profileId"] = fi.Name.StartsWith("REPO_") ? "repo" : (fi.Name.StartsWith("aot2") ? "binary-demo" : "");
-                        s["gameTitle"] = "[Sample Sandbox] " + fi.Name;
-                        s["engine"] = "Built-in Demo Save";
-                        s["filePath"] = fi.FullName;
-                        s["fileName"] = fi.Name;
-                        s["folderPath"] = fi.DirectoryName;
-                        s["lastModified"] = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
-                        s["sizeBytes"] = fi.Length;
-                        found.Add(s);
-                    }
-                }
-
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 res["saves"] = found;
@@ -296,6 +273,22 @@ namespace AetherSave.Server
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 res["folderPath"] = picked ?? "";
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/save/reveal")
+            {
+                string target = Environment.ExpandEnvironmentVariables(GetStr(body, "path"));
+                if (!string.IsNullOrEmpty(target))
+                {
+                    if (File.Exists(target))
+                        System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + target + "\"");
+                    else if (Directory.Exists(target))
+                        System.Diagnostics.Process.Start("explorer.exe", "\"" + target + "\"");
+                }
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
                 WriteJsonResponse(ns, 200, res);
                 return;
             }
