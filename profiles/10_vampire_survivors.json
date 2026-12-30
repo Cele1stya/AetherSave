@@ -1,0 +1,29 @@
+{
+  "id": "vampire-survivors",
+  "title": "Vampire Survivors",
+  "developer": "poncle",
+  "engine": "Unity / JSON Save",
+  "modeBadge": "SAVE EDITOR + LIVE TRAINER",
+  "accentColor": "#F59E0B",
+  "processNames": "VampireSurvivors",
+  "savePaths": [
+    "%APPDATA%\\Vampire_Survivors\\saves"
+  ],
+  "filePattern": "*.sav;*.json",
+  "saveFormat": "json",
+  "es3Password": "",
+  "notes": "Edit Coins, Golden Eggs, Rerolls, & Unlocks in JSON save or freeze HP & Gold live in-run.",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "vs_coins",
+      "label": "Infinite Run Gold (999,999)",
+      "description": "Scan Gold / Coins during run (Float or Int32) -> pick up coin -> Next Scan -> Lock",
+      "category": "Economy",
+      "hotkey": "F1",
+      "valueType": "float",
+      "defaultValue": "999999",
+      "hint": "Float or Int32 Gold"
+    }
+  ]
+}

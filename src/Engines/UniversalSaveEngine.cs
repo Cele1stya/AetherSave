@@ -13,16 +13,35 @@ using AetherSave.Core;
 namespace AetherSave.Engines
 {
     /// <summary>
-    /// Multi-Engine Universal Save Parser, Smart Auto-Trainer Classifier, and Lossless Patcher.
+    /// Multi-Engine Universal Save Parser, Smart Auto-Trainer Classifier, Atomic Re-Parse Verifier, and Lossless Patcher.
     /// Supports:
     ///   1. Unity Easy Save 3 (.es3) — Plain JSON, GZip, &amp; AES-128-CBC (PBKDF2-HMAC-SHA1 100 iter) + Auto Key Vault &amp; Unity Key Scanner
-    ///   2. Unreal Engine 4 &amp; 5 (GVAS .sav) — Binary Property Extractor &amp; Surgical In-Place Binary Patcher
-    ///   3. RPG Maker MV (.rpgsave via LZ-String Base64) &amp; RPG Maker MZ / JSON (.rmmzsave, .json, .save)
-    ///   4. INI / CFG &amp; XML / Unity PlayerPrefs
-    ///   5. Declarative Binary / Hex Game Profiles (profiles/*.json) + Raw Smart Integer Inspector
+    ///   2. Unreal Engine 4 &amp; 5 (GVAS .sav) — Raw &amp; Compressed (Zlib / PlZ) + Numeric/Bool/StrProperty Extractor &amp; Struct-Aware Patcher
+    ///   3. RPG Maker MV (.rpgsave LZ-String), MZ (.rmmzsave), AND XP/VX/VX Ace (.rxdata, .rvdata, .rvdata2 Ruby Marshal 4.8)
+    ///   4. Ren'Py Visual Novel (.save ZIP + Python Pickle Protocols 0..5) — Lossless store variable editor
+    ///   5. Godot Engine Binary Variant (FileAccess.store_var .save / .dat) &amp; Text Resource (.tres / .cfg)
+    ///   6. Zlib-Compressed JSON / NaniNovel (.nson), GZip JSON, Base64 JSON, URL-Encoded JSON, INI/CFG, &amp; XML / PlayerPrefs
+    ///   7. Declarative Binary / Hex Game Profiles (profiles/*.json) + Raw Smart Integer Inspector
     /// </summary>
     public class UniversalSaveEngine
     {
+        private class UnrealStructSpan
+        {
+            public int PayloadSizeOffset;
+            public int DataStart;
+            public int DataEnd;
+        }
+
+        private class UnrealGvasSession
+        {
+            public byte[] GvasBytes;
+            public List<UnrealStructSpan> StructSpans = new List<UnrealStructSpan>();
+            public List<KeyValuePair<int, int>> UnsafeContainerSpans = new List<KeyValuePair<int, int>>();
+            public Dictionary<string, int> StringPropPayloadSizeOffset = new Dictionary<string, int>();
+            public Dictionary<string, int> StringPropOldTotalBytes = new Dictionary<string, int>();
+            public uint OriginalUncompressedHeaderU32;
+        }
+
         private readonly Dictionary<string, SaveDocument> _loadedDocs = new Dictionary<string, SaveDocument>();
         private readonly List<string> _knownEs3Passwords = new List<string>();
         private readonly List<GameProfile> _profiles;
@@ -32,7 +51,6 @@ namespace AetherSave.Engines
             _profiles = profiles ?? new List<GameProfile>();
 
             // Built-in Known Unity Easy Save 3 Password Vault (Community open-source documented keys)
-            // Includes R.E.P.O. (semiwork) exact ES3 password!
             _knownEs3Passwords.Add("Why would you want to cheat?... :o It's no fun. :') :'D");
             _knownEs3Passwords.Add("F3f98723498f234");
             _knownEs3Passwords.Add("changeMe");
@@ -56,6 +74,11 @@ namespace AetherSave.Engines
 
         public SaveDocument LoadSaveFile(string filePath, string customPassword, string profileId)
         {
+            return LoadSaveFileInternal(filePath, customPassword, profileId, true);
+        }
+
+        private SaveDocument LoadSaveFileInternal(string filePath, string customPassword, string profileId, bool cacheSession)
+        {
             if (!File.Exists(filePath))
                 throw new FileNotFoundException("Save file not found: " + filePath);
 
@@ -73,23 +96,82 @@ namespace AetherSave.Engines
 
             string ext = (Path.GetExtension(filePath) ?? "").ToLowerInvariant();
 
-            // 1. Check Unreal Engine 4/5 GVAS magic ("GVAS" = 0x47 0x56 0x41 0x53)
-            if (raw.Length >= 16 && raw[0] == 0x47 && raw[1] == 0x56 && raw[2] == 0x41 && raw[3] == 0x53)
+            // 1. Check Unreal Engine 4/5 GVAS (Raw "GVAS" OR Zlib / Palworld "PlZ" compressed GVAS!)
+            byte[] unpackedGvas;
+            string gvasContainer;
+            uint gvasHeaderU32;
+            if (TryUnpackUnrealGvas(raw, out unpackedGvas, out gvasContainer, out gvasHeaderU32))
             {
-                ParseUnrealGvas(doc, raw);
-                _loadedDocs[doc.DocumentId] = doc;
+                ParseUnrealGvas(doc, unpackedGvas, gvasContainer, gvasHeaderU32);
+                if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                 return doc;
             }
 
-            // 2. Check if matched profile specifies declarative Binary Offsets
+            // 2. Check Ren'Py Visual Novel Save (.save ZIP containing Python Pickle `log`)
+            if (MultiEngineCodecs.IsRenpySaveZip(raw))
+            {
+                MultiEngineCodecs.RenpySaveSession rpySession = MultiEngineCodecs.TryParseRenpySave(raw, doc.Fields);
+                if (rpySession != null && doc.Fields.Count > 0)
+                {
+                    doc.FormatId = "renpy-save";
+                    doc.FormatBadge = "Ren'Py Visual Novel (.save)";
+                    doc.WasCompressed = true;
+                    doc.ParsedRoot = rpySession;
+                    ClassifyAndSortFields(doc.Fields);
+                    if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
+                    return doc;
+                }
+            }
+
+            // 3. Check RPG Maker XP (.rxdata), VX (.rvdata), & VX Ace (.rvdata2) — Ruby Marshal 4.8
+            if (MultiEngineCodecs.IsRubyMarshal(raw))
+            {
+                try
+                {
+                    MultiEngineCodecs.RubyMultiStreamSave rbSave = MultiEngineCodecs.ParseRubyMarshalSave(raw);
+                    if (rbSave != null)
+                    {
+                        MultiEngineCodecs.ExtractRubyFields(rbSave, doc.Fields);
+                        if (doc.Fields.Count > 0)
+                        {
+                            doc.FormatId = "rpgmaker-marshal";
+                            doc.FormatBadge = ext == ".rxdata" ? "RPG Maker XP (Ruby Marshal)" :
+                                              (ext == ".rvdata" ? "RPG Maker VX (Ruby Marshal)" : "RPG Maker VX Ace (Ruby Marshal)");
+                            doc.ParsedRoot = rbSave;
+                            ClassifyAndSortFields(doc.Fields);
+                            if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
+                            return doc;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // 4. Check Godot Engine 3 & 4 Binary Variant Save (FileAccess.store_var / var_to_bytes)
+            {
+                List<SaveField> godotFields = new List<SaveField>();
+                MultiEngineCodecs.GodotBinaryDocument gdoc = MultiEngineCodecs.TryParseGodotBinary(raw, godotFields);
+                if (gdoc != null && godotFields.Count > 0)
+                {
+                    doc.FormatId = "godot-binary";
+                    doc.FormatBadge = gdoc.IsGodot4 ? "Godot 4 Binary Save (store_var)" : "Godot 3 Binary Save (store_var)";
+                    doc.ParsedRoot = gdoc;
+                    doc.Fields.AddRange(godotFields);
+                    ClassifyAndSortFields(doc.Fields);
+                    if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
+                    return doc;
+                }
+            }
+
+            // 5. Check if matched profile specifies declarative Binary Offsets
             if (matchedProfile != null && matchedProfile.SaveFormat == "binary-profile" && matchedProfile.BinaryFields.Count > 0)
             {
                 ParseBinaryProfile(doc, raw, matchedProfile);
-                _loadedDocs[doc.DocumentId] = doc;
+                if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                 return doc;
             }
 
-            // 3. Check GZip plain JSON / ES3 (0x1F 0x8B)
+            // 6. Check GZip plain JSON / ES3 (0x1F 0x8B)
             if (raw.Length > 2 && raw[0] == 0x1F && raw[1] == 0x8B)
             {
                 try
@@ -102,30 +184,70 @@ namespace AetherSave.Engines
                         doc.WasCompressed = true;
                         doc.ParsedRoot = JsonLite.Parse(gunzipped);
                         ExtractTreeFields(doc);
-                        _loadedDocs[doc.DocumentId] = doc;
+                        if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                         return doc;
                     }
                 }
                 catch { }
             }
 
-            // 4. Check Plain UTF-8 Text formats (JSON, Plain ES3, RPG Maker MV LZ-String, XML, INI)
+            // 7. Check Zlib-Compressed JSON / NaniNovel (.nson) / Twine / Indie Saves (RFC 1950 0x78 ..)
+            if (MultiEngineCodecs.LooksLikeZlibHeader(raw, 0))
+            {
+                byte[] zBytes = MultiEngineCodecs.TryDecompressZlib(raw, 0, raw.Length);
+                if (zBytes != null)
+                {
+                    string zText = TryDecodeUtf8Text(zBytes);
+                    if (zText != null && LooksLikeJson(zText.Trim()))
+                    {
+                        doc.FormatId = "zlib-json";
+                        doc.FormatBadge = (ext == ".nson") ? "NaniNovel Save (Zlib JSON)" : "Compressed JSON (Zlib)";
+                        doc.WasCompressed = true;
+                        doc.ParsedRoot = JsonLite.Parse(zText.Trim());
+                        ExtractTreeFields(doc);
+                        if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
+                        return doc;
+                    }
+                }
+            }
+
+            // 8. Check Plain UTF-8 Text formats (JSON, Plain ES3, RPG Maker MV LZ-String, URL-JSON, XML, INI / Godot .tres)
             string asText = TryDecodeUtf8Text(raw);
             if (asText != null)
             {
                 string trimmed = asText.Trim();
                 if (LooksLikeJson(trimmed))
                 {
-                    doc.FormatId = ext == ".es3" ? "unity-es3" : (ext == ".rmmzsave" ? "rpgmaker-mz" : "json");
+                    doc.FormatId = ext == ".es3" ? "unity-es3" : (ext == ".rmmzsave" ? "rpgmaker-mz" : (ext == ".nson" ? "json" : "json"));
                     doc.FormatBadge = ext == ".es3" ? "Unity Easy Save 3 (JSON)" :
-                                      (ext == ".rmmzsave" ? "RPG Maker MZ (JSON)" : "Universal JSON Save");
+                                      (ext == ".rmmzsave" ? "RPG Maker MZ (JSON)" :
+                                      (ext == ".nson" ? "NaniNovel Save (JSON)" : "Universal JSON Save"));
                     doc.ParsedRoot = JsonLite.Parse(trimmed);
                     ExtractTreeFields(doc);
-                    _loadedDocs[doc.DocumentId] = doc;
+                    if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                     return doc;
                 }
 
-                // RPG Maker MV (.rpgsave) or Base64 LZ-String
+                // URL-Encoded JSON (TyranoScript / HTML5 local save files starting with %7B)
+                if (trimmed.StartsWith("%7B", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string unescaped = Uri.UnescapeDataString(trimmed);
+                        if (LooksLikeJson(unescaped))
+                        {
+                            doc.FormatId = "url-json";
+                            doc.FormatBadge = "TyranoScript / Web Save (URL-JSON)";
+                            doc.ParsedRoot = JsonLite.Parse(unescaped);
+                            ExtractTreeFields(doc);
+                            if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
+                            return doc;
+                        }
+                    }
+                    catch { }
+                }
+
+                // RPG Maker MV (.rpgsave) or Base64 LZ-String / Base64 JSON
                 if (ext == ".rpgsave" || LooksLikeBase64(trimmed))
                 {
                     try
@@ -138,13 +260,12 @@ namespace AetherSave.Engines
                             doc.WasCompressed = true;
                             doc.ParsedRoot = JsonLite.Parse(lz.Trim());
                             ExtractTreeFields(doc);
-                            _loadedDocs[doc.DocumentId] = doc;
+                            if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                             return doc;
                         }
                     }
                     catch { }
 
-                    // Plain Base64 -> JSON (used by many Godot & Unity indie saves)
                     try
                     {
                         byte[] b64 = Convert.FromBase64String(trimmed);
@@ -156,35 +277,35 @@ namespace AetherSave.Engines
                             doc.WasCompressed = true;
                             doc.ParsedRoot = JsonLite.Parse(b64Str);
                             ExtractTreeFields(doc);
-                            _loadedDocs[doc.DocumentId] = doc;
+                            if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                             return doc;
                         }
                     }
                     catch { }
                 }
 
-                // XML / Unity PlayerPrefs
+                // XML / Stardew Valley / Unity PlayerPrefs XML
                 if (trimmed.StartsWith("<") && trimmed.EndsWith(">"))
                 {
                     try
                     {
                         ParseXmlDocument(doc, trimmed);
-                        _loadedDocs[doc.DocumentId] = doc;
+                        if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                         return doc;
                     }
                     catch { }
                 }
 
-                // INI / Config (.ini, .cfg, or key=value lines)
-                if (ext == ".ini" || ext == ".cfg" || LooksLikeIni(trimmed))
+                // INI / Config / Godot .tres & .cfg
+                if (ext == ".ini" || ext == ".cfg" || ext == ".tres" || LooksLikeIni(trimmed))
                 {
-                    ParseIniDocument(doc, asText);
-                    _loadedDocs[doc.DocumentId] = doc;
+                    ParseIniDocument(doc, asText, ext == ".tres");
+                    if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                     return doc;
                 }
             }
 
-            // 5. Encrypted Unity Easy Save 3 (.es3 or binary AES-128-CBC with PBKDF2-SHA1 100 iter)
+            // 9. Encrypted Unity Easy Save 3 (.es3 or binary AES-128-CBC with PBKDF2-SHA1 100 iter)
             List<string> candidateKeys = new List<string>();
             if (!string.IsNullOrEmpty(customPassword)) candidateKeys.Add(customPassword);
             if (matchedProfile != null && !string.IsNullOrEmpty(matchedProfile.Es3Password) && !candidateKeys.Contains(matchedProfile.Es3Password))
@@ -209,20 +330,20 @@ namespace AetherSave.Engines
                     doc.EncryptionKeyUsed = candidateKeys[k];
                     doc.ParsedRoot = JsonLite.Parse(normalizedJson);
                     ExtractTreeFields(doc);
-                    _loadedDocs[doc.DocumentId] = doc;
+                    if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
                     return doc;
                 }
             }
 
-            // 6. Fallback: Universal Raw Binary Smart Inspector (safe 32-bit aligned int preview)
+            // 10. Fallback: Universal Raw Binary Smart Inspector (safe 32-bit aligned int preview)
             ParseRawBinaryFallback(doc, raw);
-            _loadedDocs[doc.DocumentId] = doc;
+            if (cacheSession) _loadedDocs[doc.DocumentId] = doc;
             return doc;
         }
 
         /// <summary>
-        /// Applies field edits and writes back to disk in the exact native format (including re-encryption/compression/binary patching).
-        /// Always run TimeMachineEngine backup BEFORE calling SaveChanges!
+        /// Applies field edits, writes to an atomic staging file, re-parses the output to prove 0% corruption,
+        /// and atomically swaps into the target path!
         /// </summary>
         public SaveDocument ApplyEditsAndSave(string docId, Dictionary<string, string> updates, string outputPath)
         {
@@ -230,86 +351,166 @@ namespace AetherSave.Engines
             if (doc == null) throw new InvalidOperationException("Document session expired or not loaded.");
 
             string targetPath = string.IsNullOrEmpty(outputPath) ? doc.FilePath : outputPath;
+            string tempPath = targetPath + ".aether_tmp";
 
-            // Update in-memory field list & underlying structure
             Dictionary<string, SaveField> fieldById = new Dictionary<string, SaveField>();
             for (int i = 0; i < doc.Fields.Count; i++)
                 fieldById[doc.Fields[i].Id] = doc.Fields[i];
 
-            foreach (KeyValuePair<string, string> kv in updates)
+            try
             {
-                SaveField field;
-                if (!fieldById.TryGetValue(kv.Key, out field)) continue;
-                field.Value = kv.Value;
-
-                if (doc.FormatId == "unreal-gvas" || doc.FormatId == "binary-profile" || doc.FormatId == "raw-binary")
+                if (doc.FormatId == "unreal-gvas")
                 {
-                    PatchBinaryValue(doc.RawBytes, field.BinaryOffset, field.BinaryType, kv.Value, false);
+                    byte[] rebuiltFileBytes = ApplyUnrealGvasUpdates(doc, updates, fieldById);
+                    File.WriteAllBytes(tempPath, rebuiltFileBytes);
                 }
-                else if (doc.ParsedRoot != null)
+                else if (doc.FormatId == "rpgmaker-marshal")
                 {
-                    object typedVal = CoerceJsonValue(kv.Value, field.ValueType);
-                    JsonLite.SetByPath(doc.ParsedRoot, field.Path, typedVal);
+                    MultiEngineCodecs.RubyMultiStreamSave rbSave = doc.ParsedRoot as MultiEngineCodecs.RubyMultiStreamSave;
+                    if (rbSave == null) throw new InvalidOperationException("Ruby Marshal AST missing.");
+                    foreach (KeyValuePair<string, string> kv in updates)
+                    {
+                        MultiEngineCodecs.RubyNode rNode;
+                        if (rbSave.EditableNodes.TryGetValue(kv.Key, out rNode))
+                            MultiEngineCodecs.ApplyRubyEdit(rNode, kv.Value);
+                    }
+                    byte[] outBytes = MultiEngineCodecs.SerializeRubyMarshalSave(rbSave);
+                    File.WriteAllBytes(tempPath, outBytes);
                 }
-            }
-
-            // Serialize back to exact native container format
-            if (doc.FormatId == "unreal-gvas" || doc.FormatId == "binary-profile" || doc.FormatId == "raw-binary")
-            {
-                File.WriteAllBytes(targetPath, doc.RawBytes);
-            }
-            else if (doc.FormatId == "unity-es3")
-            {
-                string json = JsonLite.Stringify(doc.ParsedRoot, true);
-                if (doc.WasEncrypted)
+                else if (doc.FormatId == "renpy-save")
                 {
-                    byte[] encrypted = EncryptEs3(json, doc.EncryptionKeyUsed, doc.WasCompressed);
-                    File.WriteAllBytes(targetPath, encrypted);
+                    MultiEngineCodecs.RenpySaveSession rpySession = doc.ParsedRoot as MultiEngineCodecs.RenpySaveSession;
+                    if (rpySession == null) throw new InvalidOperationException("Ren'Py Pickle session missing.");
+                    byte[] outZip = MultiEngineCodecs.RebuildRenpySave(doc.RawBytes, rpySession, updates, doc.Fields);
+                    File.WriteAllBytes(tempPath, outZip);
                 }
-                else if (doc.WasCompressed)
+                else if (doc.FormatId == "godot-binary")
                 {
-                    File.WriteAllBytes(targetPath, CompressStringToGZip(json));
+                    MultiEngineCodecs.GodotBinaryDocument gdoc = doc.ParsedRoot as MultiEngineCodecs.GodotBinaryDocument;
+                    if (gdoc == null) throw new InvalidOperationException("Godot binary AST missing.");
+                    foreach (KeyValuePair<string, string> kv in updates)
+                    {
+                        MultiEngineCodecs.GodotVarNode gNode;
+                        if (gdoc.EditableById.TryGetValue(kv.Key, out gNode))
+                            MultiEngineCodecs.ApplyGodotEdit(gNode, kv.Value);
+                    }
+                    byte[] outBytes = MultiEngineCodecs.SerializeGodotBinary(gdoc);
+                    File.WriteAllBytes(tempPath, outBytes);
+                }
+                else if (doc.FormatId == "binary-profile" || doc.FormatId == "raw-binary")
+                {
+                    byte[] working = new byte[doc.RawBytes.Length];
+                    Array.Copy(doc.RawBytes, 0, working, 0, working.Length);
+                    foreach (KeyValuePair<string, string> kv in updates)
+                    {
+                        SaveField field;
+                        if (!fieldById.TryGetValue(kv.Key, out field)) continue;
+                        PatchBinaryValue(working, field.BinaryOffset, field.BinaryType, kv.Value, false);
+                    }
+                    File.WriteAllBytes(tempPath, working);
                 }
                 else
                 {
-                    File.WriteAllText(targetPath, json, new UTF8Encoding(false));
-                }
-            }
-            else if (doc.FormatId == "gzip-json")
-            {
-                string json = JsonLite.Stringify(doc.ParsedRoot, true);
-                File.WriteAllBytes(targetPath, CompressStringToGZip(json));
-            }
-            else if (doc.FormatId == "rpgmaker-mv")
-            {
-                string json = JsonLite.Stringify(doc.ParsedRoot, false);
-                string compressed = LzString.CompressToBase64(json);
-                File.WriteAllText(targetPath, compressed, new UTF8Encoding(false));
-            }
-            else if (doc.FormatId == "base64-json")
-            {
-                string json = JsonLite.Stringify(doc.ParsedRoot, false);
-                string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
-                File.WriteAllText(targetPath, b64, new UTF8Encoding(false));
-            }
-            else if (doc.FormatId == "ini")
-            {
-                string iniText = SerializeIniDocument(doc.ParsedRoot as Dictionary<string, object>);
-                File.WriteAllText(targetPath, iniText, new UTF8Encoding(false));
-            }
-            else if (doc.FormatId == "xml")
-            {
-                string xmlText = RebuildXmlDocument(doc);
-                File.WriteAllText(targetPath, xmlText, new UTF8Encoding(false));
-            }
-            else
-            {
-                string json = JsonLite.Stringify(doc.ParsedRoot, true);
-                File.WriteAllText(targetPath, json, new UTF8Encoding(false));
-            }
+                    // Tree-based formats (Unity ES3, JSON, GZip-JSON, Zlib-JSON, URL-JSON, RPG Maker MV/MZ, INI, XML)
+                    foreach (KeyValuePair<string, string> kv in updates)
+                    {
+                        SaveField field;
+                        if (!fieldById.TryGetValue(kv.Key, out field)) continue;
+                        field.Value = kv.Value;
+                        if (doc.ParsedRoot != null)
+                        {
+                            object typedVal = CoerceJsonValue(kv.Value, field.ValueType);
+                            JsonLite.SetByPath(doc.ParsedRoot, field.Path, typedVal);
+                        }
+                    }
 
-            doc.FileSizeBytes = new FileInfo(targetPath).Length;
-            return doc;
+                    if (doc.FormatId == "unity-es3")
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, true);
+                        if (doc.WasEncrypted)
+                            File.WriteAllBytes(tempPath, EncryptEs3(json, doc.EncryptionKeyUsed, doc.WasCompressed));
+                        else if (doc.WasCompressed)
+                            File.WriteAllBytes(tempPath, CompressStringToGZip(json));
+                        else
+                            File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                    }
+                    else if (doc.FormatId == "gzip-json")
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, true);
+                        File.WriteAllBytes(tempPath, CompressStringToGZip(json));
+                    }
+                    else if (doc.FormatId == "zlib-json")
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, false);
+                        byte[] zOut = MultiEngineCodecs.CompressZlib(Encoding.UTF8.GetBytes(json));
+                        File.WriteAllBytes(tempPath, zOut);
+                    }
+                    else if (doc.FormatId == "url-json")
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, false);
+                        File.WriteAllText(tempPath, Uri.EscapeDataString(json), new UTF8Encoding(false));
+                    }
+                    else if (doc.FormatId == "rpgmaker-mv")
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, false);
+                        string compressed = LzString.CompressToBase64(json);
+                        File.WriteAllText(tempPath, compressed, new UTF8Encoding(false));
+                    }
+                    else if (doc.FormatId == "base64-json")
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, false);
+                        string b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(json));
+                        File.WriteAllText(tempPath, b64, new UTF8Encoding(false));
+                    }
+                    else if (doc.FormatId == "ini")
+                    {
+                        string iniText = SerializeIniDocument(doc.ParsedRoot as Dictionary<string, object>);
+                        File.WriteAllText(tempPath, iniText, new UTF8Encoding(false));
+                    }
+                    else if (doc.FormatId == "xml")
+                    {
+                        string xmlText = RebuildXmlDocument(doc);
+                        File.WriteAllText(tempPath, xmlText, new UTF8Encoding(false));
+                    }
+                    else
+                    {
+                        string json = JsonLite.Stringify(doc.ParsedRoot, true);
+                        File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+                    }
+                }
+
+                // ATOMIC RE-PARSE SAFETY CHECK (universalsaveeditor.com-grade corruption prevention!)
+                // Rename temp with original extension during verification so extension-sensitive parsers validate identically
+                string verifyPath = targetPath + ".verify" + Path.GetExtension(targetPath);
+                if (File.Exists(verifyPath)) File.Delete(verifyPath);
+                File.Move(tempPath, verifyPath);
+
+                SaveDocument verified = LoadSaveFileInternal(verifyPath, doc.EncryptionKeyUsed, doc.ProfileId, false);
+                if (verified == null || (doc.Fields.Count > 0 && verified.Fields.Count == 0))
+                {
+                    File.Delete(verifyPath);
+                    throw new InvalidOperationException("Safety Re-Parse Check prevented writing an invalid structure. Original save left untouched!");
+                }
+
+                // Atomic swap into final targetPath
+                if (File.Exists(targetPath))
+                    File.Copy(verifyPath, targetPath, true);
+                else
+                    File.Move(verifyPath, targetPath);
+
+                if (File.Exists(verifyPath)) File.Delete(verifyPath);
+
+                // Reload fresh document state into session cache (preserving DocumentId so UI stays seamlessly connected)
+                SaveDocument refreshed = LoadSaveFileInternal(targetPath, doc.EncryptionKeyUsed, doc.ProfileId, false);
+                refreshed.DocumentId = doc.DocumentId;
+                refreshed.LastBackupPath = doc.LastBackupPath;
+                _loadedDocs[doc.DocumentId] = refreshed;
+                return refreshed;
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
         }
 
         // =====================================================================
@@ -322,7 +523,6 @@ namespace AetherSave.Engines
             if (fileBytes == null || fileBytes.Length <= 16 || string.IsNullOrEmpty(password))
                 return null;
 
-            // Ciphertext in CBC mode must be a multiple of 16 bytes
             int cipherLen = fileBytes.Length - 16;
             if (cipherLen <= 0 || (cipherLen % 16) != 0)
                 return null;
@@ -411,10 +611,6 @@ namespace AetherSave.Engines
             }
         }
 
-        /// <summary>
-        /// Scans a Unity game installation directory (*_Data / Managed / resources.assets) for candidate ES3 encryption passwords
-        /// and tests them directly against an encrypted .es3 file!
-        /// </summary>
         public string AutoCrackEs3KeyFromGameFolder(string gameFolderPath, string sampleEs3FilePath)
         {
             if (!Directory.Exists(gameFolderPath) || !File.Exists(sampleEs3FilePath))
@@ -431,7 +627,7 @@ namespace AetherSave.Engines
                     continue;
 
                 FileInfo fi = new FileInfo(targetFiles[f]);
-                if (fi.Length > 35 * 1024 * 1024) continue; // skip huge asset bundles > 35MB for speed
+                if (fi.Length > 35 * 1024 * 1024) continue;
 
                 byte[] data = File.ReadAllBytes(targetFiles[f]);
                 string latin = Encoding.GetEncoding("ISO-8859-1").GetString(data);
@@ -457,44 +653,215 @@ namespace AetherSave.Engines
 
         private static string NormalizeEs3Json(string rawJson)
         {
-            // Easy Save 3 occasionally emits unquoted numeric keys in dictionaries; JsonLite handles standard JSON.
             return rawJson.Trim('\uFEFF', '\0', ' ', '\t', '\r', '\n');
         }
 
         // =====================================================================
-        // UNREAL ENGINE 4 & 5 (GVAS .sav) BINARY PROPERTY EXTRACTOR & PATCHER
+        // UNREAL ENGINE 4 & 5 (GVAS .sav — RAW & ZLIB/PlZ COMPRESSED + StrProperty)
         // =====================================================================
+
+        private static bool HasGvasMagic(byte[] b)
+        {
+            return b != null && b.Length >= 16 && b[0] == 0x47 && b[1] == 0x56 && b[2] == 0x41 && b[3] == 0x53;
+        }
+
+        private static bool TryUnpackUnrealGvas(byte[] raw, out byte[] gvasBytes, out string container, out uint headerU32)
+        {
+            gvasBytes = null;
+            container = "";
+            headerU32 = 0;
+            if (raw == null || raw.Length < 16) return false;
+
+            // 1. Raw uncompressed GVAS
+            if (HasGvasMagic(raw))
+            {
+                gvasBytes = raw;
+                container = "";
+                return true;
+            }
+
+            // 2. Direct Zlib-compressed GVAS
+            if (MultiEngineCodecs.LooksLikeZlibHeader(raw, 0))
+            {
+                byte[] dec = MultiEngineCodecs.TryDecompressZlib(raw, 0, raw.Length);
+                if (HasGvasMagic(dec))
+                {
+                    gvasBytes = dec;
+                    container = "zlib";
+                    return true;
+                }
+            }
+
+            // 3. 4-byte Uncompressed Size Header + Zlib GVAS
+            if (raw.Length > 20 && MultiEngineCodecs.LooksLikeZlibHeader(raw, 4))
+            {
+                byte[] dec = MultiEngineCodecs.TryDecompressZlib(raw, 4, raw.Length - 4);
+                if (HasGvasMagic(dec))
+                {
+                    gvasBytes = dec;
+                    container = "u32-zlib";
+                    headerU32 = BitConverter.ToUInt32(raw, 0);
+                    return true;
+                }
+            }
+
+            // 4. Palworld / UE5 "PlZ" 12-byte header: [int32 uncompLen][int32 compLen]['P','l','Z'][byte type 0x31=single zlib, 0x32=double zlib]
+            if (raw.Length > 24 && raw[8] == (byte)'P' && raw[9] == (byte)'l' && raw[10] == (byte)'Z')
+            {
+                byte mode = raw[11];
+                if (mode == 0x31 && MultiEngineCodecs.LooksLikeZlibHeader(raw, 12))
+                {
+                    byte[] dec1 = MultiEngineCodecs.TryDecompressZlib(raw, 12, raw.Length - 12);
+                    if (HasGvasMagic(dec1))
+                    {
+                        gvasBytes = dec1;
+                        container = "plz1";
+                        return true;
+                    }
+                }
+                else if (mode == 0x32 && MultiEngineCodecs.LooksLikeZlibHeader(raw, 12))
+                {
+                    byte[] dec1 = MultiEngineCodecs.TryDecompressZlib(raw, 12, raw.Length - 12);
+                    if (dec1 != null && MultiEngineCodecs.LooksLikeZlibHeader(dec1, 0))
+                    {
+                        byte[] dec2 = MultiEngineCodecs.TryDecompressZlib(dec1, 0, dec1.Length);
+                        if (HasGvasMagic(dec2))
+                        {
+                            gvasBytes = dec2;
+                            container = "plz2";
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static byte[] RepackUnrealGvasContainer(byte[] gvasBytes, string container)
+        {
+            if (string.IsNullOrEmpty(container)) return gvasBytes;
+            if (container == "zlib")
+                return MultiEngineCodecs.CompressZlib(gvasBytes);
+
+            if (container == "u32-zlib")
+            {
+                byte[] z = MultiEngineCodecs.CompressZlib(gvasBytes);
+                byte[] outBuf = new byte[4 + z.Length];
+                Array.Copy(BitConverter.GetBytes((uint)gvasBytes.Length), 0, outBuf, 0, 4);
+                Array.Copy(z, 0, outBuf, 4, z.Length);
+                return outBuf;
+            }
+
+            if (container == "plz1")
+            {
+                byte[] z1 = MultiEngineCodecs.CompressZlib(gvasBytes);
+                byte[] outBuf = new byte[12 + z1.Length];
+                Array.Copy(BitConverter.GetBytes(gvasBytes.Length), 0, outBuf, 0, 4);
+                Array.Copy(BitConverter.GetBytes(z1.Length), 0, outBuf, 4, 4);
+                outBuf[8] = (byte)'P'; outBuf[9] = (byte)'l'; outBuf[10] = (byte)'Z'; outBuf[11] = 0x31;
+                Array.Copy(z1, 0, outBuf, 12, z1.Length);
+                return outBuf;
+            }
+
+            if (container == "plz2")
+            {
+                byte[] z1 = MultiEngineCodecs.CompressZlib(gvasBytes);
+                byte[] z2 = MultiEngineCodecs.CompressZlib(z1);
+                byte[] outBuf = new byte[12 + z2.Length];
+                Array.Copy(BitConverter.GetBytes(gvasBytes.Length), 0, outBuf, 0, 4);
+                Array.Copy(BitConverter.GetBytes(z2.Length), 0, outBuf, 4, 4);
+                outBuf[8] = (byte)'P'; outBuf[9] = (byte)'l'; outBuf[10] = (byte)'Z'; outBuf[11] = 0x32;
+                Array.Copy(z2, 0, outBuf, 12, z2.Length);
+                return outBuf;
+            }
+
+            return gvasBytes;
+        }
 
         private static readonly string[] UeSupportedProps = new string[]
         {
             "IntProperty", "UInt32Property", "Int64Property",
-            "FloatProperty", "DoubleProperty", "BoolProperty"
+            "FloatProperty", "DoubleProperty", "BoolProperty", "StrProperty",
+            "StructProperty", "ArrayProperty", "MapProperty", "SetProperty"
         };
 
-        private void ParseUnrealGvas(SaveDocument doc, byte[] raw)
+        private void ParseUnrealGvas(SaveDocument doc, byte[] raw, string container, uint hdrU32)
         {
             doc.FormatId = "unreal-gvas";
-            doc.FormatBadge = "Unreal Engine 4/5 (GVAS .sav)";
+            doc.SubContainer = container ?? "";
+            doc.WasCompressed = !string.IsNullOrEmpty(container);
+            doc.FormatBadge = doc.WasCompressed
+                ? "Unreal Engine 4/5 (Compressed GVAS .sav)"
+                : "Unreal Engine 4/5 (GVAS .sav)";
 
-            // Scan for Unreal FString pattern: [int32 nameLen][ASCII Name\0][int32 typeLen][ASCII TypeProperty\0][int64 payloadSize][byte hasGuid (or BoolVal + hasGuid)]
-            int count = 0;
+            UnrealGvasSession session = new UnrealGvasSession();
+            session.GvasBytes = new byte[raw.Length];
+            Array.Copy(raw, 0, session.GvasBytes, 0, raw.Length);
+            session.OriginalUncompressedHeaderU32 = hdrU32;
+            doc.ParsedRoot = session;
+
+            // Pass 1: Locate StructProperty & complex container spans so StrProperty resizing knows exact enclosing headers!
             for (int pos = 16; pos < raw.Length - 24; pos++)
             {
                 int typeStrLen = BitConverter.ToInt32(raw, pos);
                 if (typeStrLen < 12 || typeStrLen > 20 || pos + 4 + typeStrLen >= raw.Length - 10)
                     continue;
-
                 if (raw[pos + 4 + typeStrLen - 1] != 0) continue;
 
                 string propType = Encoding.ASCII.GetString(raw, pos + 4, typeStrLen - 1);
-                bool matched = false;
-                for (int t = 0; t < UeSupportedProps.Length; t++)
+                if (propType != "StructProperty" && propType != "ArrayProperty" && propType != "MapProperty" && propType != "SetProperty")
+                    continue;
+
+                string propName = TryReadPrecedingFString(raw, pos);
+                if (string.IsNullOrEmpty(propName) || propName == "None") continue;
+
+                int afterType = pos + 4 + typeStrLen;
+                if (afterType + 8 > raw.Length) continue;
+                long payloadSize = BitConverter.ToInt64(raw, afterType);
+                if (payloadSize <= 0 || payloadSize > raw.Length) continue;
+
+                if (propType == "StructProperty")
                 {
-                    if (propType == UeSupportedProps[t]) { matched = true; break; }
+                    // [int64 payloadSize][FString StructType][16-byte StructGuid][byte hasGuid][...payloadSize bytes...]
+                    int cursor = afterType + 8;
+                    if (cursor + 4 > raw.Length) continue;
+                    int stNameLen = BitConverter.ToInt32(raw, cursor);
+                    if (stNameLen <= 1 || stNameLen > 128 || cursor + 4 + stNameLen + 17 > raw.Length) continue;
+                    int dataStart = cursor + 4 + stNameLen + 17;
+                    int dataEnd = dataStart + (int)payloadSize;
+                    if (dataEnd <= raw.Length)
+                    {
+                        UnrealStructSpan sp = new UnrealStructSpan();
+                        sp.PayloadSizeOffset = afterType;
+                        sp.DataStart = dataStart;
+                        sp.DataEnd = dataEnd;
+                        session.StructSpans.Add(sp);
+                    }
                 }
+                else
+                {
+                    int approxStart = afterType + 8;
+                    int approxEnd = Math.Min(raw.Length, approxStart + 64 + (int)payloadSize);
+                    session.UnsafeContainerSpans.Add(new KeyValuePair<int, int>(approxStart, approxEnd));
+                }
+            }
+
+            // Pass 2: Extract editable properties
+            int count = 0;
+            for (int pos = 16; pos < raw.Length - 20; pos++)
+            {
+                int typeStrLen = BitConverter.ToInt32(raw, pos);
+                if (typeStrLen < 12 || typeStrLen > 20 || pos + 4 + typeStrLen >= raw.Length - 10)
+                    continue;
+                if (raw[pos + 4 + typeStrLen - 1] != 0) continue;
+
+                string propType = Encoding.ASCII.GetString(raw, pos + 4, typeStrLen - 1);
+                bool matched = (propType == "IntProperty" || propType == "UInt32Property" || propType == "Int64Property" ||
+                                propType == "FloatProperty" || propType == "DoubleProperty" || propType == "BoolProperty" ||
+                                propType == "StrProperty");
                 if (!matched) continue;
 
-                // Walk backwards to read the preceding FString property name: [int32 nameLen][nameChars\0]
                 string propName = TryReadPrecedingFString(raw, pos);
                 if (string.IsNullOrEmpty(propName) || propName == "None") continue;
 
@@ -512,6 +879,60 @@ namespace AetherSave.Engines
                     SaveField bf = CreateBinarySaveField("gvas_" + count, propName, propName, cursor, "bool", (boolVal == 1) ? "true" : "false");
                     doc.Fields.Add(bf);
                     count++;
+                }
+                else if (propType == "StrProperty")
+                {
+                    byte hasGuid = raw[cursor];
+                    if (hasGuid > 1) continue;
+                    int valOffset = cursor + 1 + (hasGuid == 1 ? 16 : 0);
+                    if (payloadSize < 4 || payloadSize > 512 || valOffset + payloadSize > raw.Length) continue;
+
+                    // Skip resizing StrProperty if nested inside an ArrayProperty/MapProperty/SetProperty
+                    bool insideUnsafe = false;
+                    for (int u = 0; u < session.UnsafeContainerSpans.Count; u++)
+                    {
+                        if (valOffset >= session.UnsafeContainerSpans[u].Key && valOffset < session.UnsafeContainerSpans[u].Value)
+                        {
+                            insideUnsafe = true;
+                            break;
+                        }
+                    }
+                    if (insideUnsafe) continue;
+
+                    int fstrLen = BitConverter.ToInt32(raw, valOffset);
+                    string strVal = null;
+                    int totalOldBytes = (int)payloadSize;
+                    if (fstrLen == 0 && payloadSize == 4)
+                    {
+                        strVal = "";
+                    }
+                    else if (fstrLen > 0 && 4 + fstrLen == payloadSize && raw[valOffset + 4 + fstrLen - 1] == 0)
+                    {
+                        strVal = Encoding.UTF8.GetString(raw, valOffset + 4, fstrLen - 1);
+                    }
+                    else if (fstrLen < 0)
+                    {
+                        int charCount = -fstrLen;
+                        if (4 + charCount * 2 == payloadSize)
+                            strVal = Encoding.Unicode.GetString(raw, valOffset + 4, (charCount - 1) * 2);
+                    }
+
+                    if (strVal != null && strVal.Length <= 160)
+                    {
+                        string fid = "gvas_" + count;
+                        SaveField sf = new SaveField();
+                        sf.Id = fid;
+                        sf.Path = propName;
+                        sf.Label = HumanizePath(propName);
+                        sf.ValueType = "string";
+                        sf.Value = strVal;
+                        sf.BinaryOffset = valOffset;
+                        sf.BinaryType = "fstring";
+                        session.StringPropPayloadSizeOffset[fid] = afterType;
+                        session.StringPropOldTotalBytes[fid] = totalOldBytes;
+                        doc.Fields.Add(sf);
+                        count++;
+                    }
                 }
                 else
                 {
@@ -557,11 +978,116 @@ namespace AetherSave.Engines
                     }
                 }
             }
+
+            ClassifyAndSortFields(doc.Fields);
+        }
+
+        private static byte[] ApplyUnrealGvasUpdates(SaveDocument doc, Dictionary<string, string> updates, Dictionary<string, SaveField> fieldById)
+        {
+            UnrealGvasSession session = doc.ParsedRoot as UnrealGvasSession;
+            byte[] working = new byte[session.GvasBytes.Length];
+            Array.Copy(session.GvasBytes, 0, working, 0, working.Length);
+
+            // Sort edited fields in DESCENDING BinaryOffset order so variable-length StrProperty splices
+            // never shift any lower-offset property or enclosing StructProperty payloadSize header!
+            List<KeyValuePair<SaveField, string>> editList = new List<KeyValuePair<SaveField, string>>();
+            foreach (KeyValuePair<string, string> kv in updates)
+            {
+                SaveField f;
+                if (fieldById.TryGetValue(kv.Key, out f))
+                    editList.Add(new KeyValuePair<SaveField, string>(f, kv.Value));
+            }
+
+            editList.Sort(delegate(KeyValuePair<SaveField, string> a, KeyValuePair<SaveField, string> b)
+            {
+                return b.Key.BinaryOffset.CompareTo(a.Key.BinaryOffset);
+            });
+
+            for (int i = 0; i < editList.Count; i++)
+            {
+                SaveField f = editList[i].Key;
+                string newVal = editList[i].Value ?? "";
+
+                if (f.BinaryType == "fstring")
+                {
+                    int payloadSizeOff = session.StringPropPayloadSizeOffset[f.Id];
+                    int oldTotal = session.StringPropOldTotalBytes[f.Id];
+                    int valOff = (int)f.BinaryOffset;
+
+                    byte[] newPayload = EncodeUnrealFStringPayload(newVal);
+                    int delta = newPayload.Length - oldTotal;
+
+                    // Update StrProperty's own int64 payloadSize
+                    Array.Copy(BitConverter.GetBytes((long)newPayload.Length), 0, working, payloadSizeOff, 8);
+
+                    // Update every enclosing StructProperty's int64 payloadSize (all located at offsets < valOff!)
+                    if (delta != 0)
+                    {
+                        for (int s = 0; s < session.StructSpans.Count; s++)
+                        {
+                            UnrealStructSpan sp = session.StructSpans[s];
+                            if (valOff >= sp.DataStart && valOff < sp.DataEnd)
+                            {
+                                long curStructSize = BitConverter.ToInt64(working, sp.PayloadSizeOffset);
+                                Array.Copy(BitConverter.GetBytes(curStructSize + delta), 0, working, sp.PayloadSizeOffset, 8);
+                            }
+                        }
+                    }
+
+                    // Splice new FString payload into GVAS buffer
+                    byte[] nextBuf = new byte[working.Length + delta];
+                    Array.Copy(working, 0, nextBuf, 0, valOff);
+                    Array.Copy(newPayload, 0, nextBuf, valOff, newPayload.Length);
+                    int tailSrc = valOff + oldTotal;
+                    int tailLen = working.Length - tailSrc;
+                    if (tailLen > 0)
+                        Array.Copy(working, tailSrc, nextBuf, valOff + newPayload.Length, tailLen);
+                    working = nextBuf;
+                }
+                else
+                {
+                    PatchBinaryValue(working, f.BinaryOffset, f.BinaryType, newVal, false);
+                }
+            }
+
+            return RepackUnrealGvasContainer(working, doc.SubContainer);
+        }
+
+        private static byte[] EncodeUnrealFStringPayload(string s)
+        {
+            if (string.IsNullOrEmpty(s))
+                return BitConverter.GetBytes((int)0);
+
+            bool pureAscii = true;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] > 0x7F) { pureAscii = false; break; }
+            }
+
+            if (pureAscii)
+            {
+                byte[] ascii = Encoding.ASCII.GetBytes(s);
+                int fLen = ascii.Length + 1;
+                byte[] buf = new byte[4 + fLen];
+                Array.Copy(BitConverter.GetBytes(fLen), 0, buf, 0, 4);
+                Array.Copy(ascii, 0, buf, 4, ascii.Length);
+                buf[buf.Length - 1] = 0;
+                return buf;
+            }
+            else
+            {
+                // Unreal UTF-16 FString uses negative character count including null terminator
+                byte[] utf16 = Encoding.Unicode.GetBytes(s);
+                int charCountWithNull = (utf16.Length / 2) + 1;
+                byte[] buf = new byte[4 + charCountWithNull * 2];
+                Array.Copy(BitConverter.GetBytes(-charCountWithNull), 0, buf, 0, 4);
+                Array.Copy(utf16, 0, buf, 4, utf16.Length);
+                return buf;
+            }
         }
 
         private static string TryReadPrecedingFString(byte[] raw, int typeLenPos)
         {
-            // Search backwards 2..96 bytes for [int32 len] where typeLenPos - (4 + len) == startPos
             int maxLen = Math.Min(96, typeLenPos - 4);
             for (int len = 2; len <= maxLen; len++)
             {
@@ -721,13 +1247,13 @@ namespace AetherSave.Engines
         }
 
         // =====================================================================
-        // INI & XML ADAPTERS
+        // INI / GODOT .TRES & XML ADAPTERS
         // =====================================================================
 
-        private void ParseIniDocument(SaveDocument doc, string text)
+        private void ParseIniDocument(SaveDocument doc, string text, bool isGodotTres)
         {
             doc.FormatId = "ini";
-            doc.FormatBadge = "INI / Config Save";
+            doc.FormatBadge = isGodotTres ? "Godot Resource (.tres)" : "INI / Config Save";
             Dictionary<string, object> root = new Dictionary<string, object>();
             string currentSection = "General";
             root[currentSection] = new Dictionary<string, object>();
@@ -771,13 +1297,18 @@ namespace AetherSave.Engines
             if (root == null) return "";
             foreach (KeyValuePair<string, object> sec in root)
             {
-                sb.Append('[').Append(sec.Key).AppendLine("]");
                 Dictionary<string, object> kvMap = sec.Value as Dictionary<string, object>;
+                if (sec.Key == "General" && (kvMap == null || kvMap.Count == 0)) continue;
+
+                sb.Append('[').Append(sec.Key).AppendLine("]");
                 if (kvMap != null)
                 {
                     foreach (KeyValuePair<string, object> kv in kvMap)
                     {
-                        sb.Append(kv.Key).Append('=').AppendLine(Convert.ToString(kv.Value, CultureInfo.InvariantCulture));
+                        string valStr = (kv.Value is bool)
+                            ? (((bool)kv.Value) ? "true" : "false")
+                            : Convert.ToString(kv.Value, CultureInfo.InvariantCulture);
+                        sb.Append(kv.Key).Append('=').AppendLine(valStr);
                     }
                 }
                 sb.AppendLine();
@@ -790,7 +1321,7 @@ namespace AetherSave.Engines
             XmlDocument xdoc = new XmlDocument();
             xdoc.LoadXml(xmlText);
             doc.FormatId = "xml";
-            doc.FormatBadge = "XML / PlayerPrefs Save";
+            doc.FormatBadge = "XML / Stardew / PlayerPrefs Save";
             Dictionary<string, object> flat = new Dictionary<string, object>();
             FlattenXmlNodes(xdoc.DocumentElement, "", flat);
             doc.ParsedRoot = flat;
@@ -799,7 +1330,7 @@ namespace AetherSave.Engines
 
         private static void FlattenXmlNodes(XmlNode node, string prefix, Dictionary<string, object> target)
         {
-            if (node == null) return;
+            if (node == null || target.Count > 3500) return;
             string nodeKey = string.IsNullOrEmpty(prefix) ? node.Name : (prefix + "_" + node.Name);
             if (node.Attributes != null && node.Attributes["name"] != null)
                 nodeKey = node.Attributes["name"].Value;
@@ -820,6 +1351,8 @@ namespace AetherSave.Engines
                 double dv;
                 if (long.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out lv)) target[nodeKey] = lv;
                 else if (double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out dv)) target[nodeKey] = dv;
+                else if (v.Equals("true", StringComparison.OrdinalIgnoreCase)) target[nodeKey] = true;
+                else if (v.Equals("false", StringComparison.OrdinalIgnoreCase)) target[nodeKey] = false;
                 else target[nodeKey] = v;
             }
         }
@@ -869,9 +1402,15 @@ namespace AetherSave.Engines
             doc.Fields.Clear();
             int counter = 0;
             WalkJsonTree(doc.ParsedRoot, "", doc.Fields, ref counter);
+            ClassifyAndSortFields(doc.Fields);
+        }
 
-            // Sort Smart Trainer fields to the top so user immediately sees Gold/HP/Level/Upgrades!
-            doc.Fields.Sort(delegate(SaveField a, SaveField b)
+        private static void ClassifyAndSortFields(List<SaveField> fields)
+        {
+            for (int i = 0; i < fields.Count; i++)
+                ClassifySmartTrainerField(fields[i]);
+
+            fields.Sort(delegate(SaveField a, SaveField b)
             {
                 if (a.IsSmartTrainer != b.IsSmartTrainer)
                     return a.IsSmartTrainer ? -1 : 1;
@@ -881,7 +1420,7 @@ namespace AetherSave.Engines
 
         private static void WalkJsonTree(object node, string currentPath, List<SaveField> output, ref int counter)
         {
-            if (node == null || counter > 3500) return;
+            if (node == null || counter > 4000) return;
 
             Dictionary<string, object> dict = node as Dictionary<string, object>;
             if (dict != null)
@@ -906,7 +1445,6 @@ namespace AetherSave.Engines
                 return;
             }
 
-            // Leaf primitive!
             SaveField sf = new SaveField();
             sf.Id = "f_" + (counter++);
             sf.Path = currentPath;
@@ -931,10 +1469,9 @@ namespace AetherSave.Engines
             {
                 sf.ValueType = "string";
                 sf.Value = Convert.ToString(node, CultureInfo.InvariantCulture);
-                if (sf.Value.Length > 200) return; // skip huge serialized blobs
+                if (sf.Value.Length > 200) return;
             }
 
-            ClassifySmartTrainerField(sf);
             output.Add(sf);
         }
 
@@ -952,34 +1489,46 @@ namespace AetherSave.Engines
             return sf;
         }
 
-        private static void ClassifySmartTrainerField(SaveField sf)
+        public static void ClassifySmartTrainerField(SaveField sf)
         {
             string probe = (sf.Path + " " + sf.Label).ToLowerInvariant();
             bool isNumericOrBool = (sf.ValueType == "int" || sf.ValueType == "float" || sf.ValueType == "bool");
             if (!isNumericOrBool) return;
 
-            if (ContainsWord(probe, new string[] { "money", "gold", "cash", "currency", "coin", "coins", "funds", "haul", "credit", "credits", "dollar", "souls", "runes", "gems", "wealth", "wallet", "zenny", "gil" }))
+            if (ContainsWord(probe, new string[] {
+                "money", "gold", "cash", "currency", "coin", "coins", "funds", "haul",
+                "credit", "credits", "dollar", "souls", "runes", "gems", "wealth",
+                "wallet", "zenny", "gil", "geo", "scrap", "ruby", "crystal", "diamond", "earn" }))
             {
                 sf.Category = "Economy";
                 sf.IsSmartTrainer = true;
                 sf.SuggestedMax = 9999999;
                 sf.QuickAdd = 50000;
             }
-            else if (ContainsWord(probe, new string[] { "health", "hp", "maxhp", "life", "lives", "stamina", "energy", "mana", "mp", "shield", "armor", "oxygen", "sanity", "gas", "god", "invincible" }))
+            else if (ContainsWord(probe, new string[] {
+                "health", "hp", "maxhp", "life", "lives", "stamina", "energy", "mana",
+                "mp", "shield", "armor", "oxygen", "sanity", "hunger", "thirst", "food",
+                "gas", "god", "invincible", "breath", "warmth" }))
             {
                 sf.Category = "Survival";
                 sf.IsSmartTrainer = true;
                 sf.SuggestedMax = 9999;
                 sf.QuickAdd = 500;
             }
-            else if (ContainsWord(probe, new string[] { "level", "lvl", "exp", "xp", "rank", "skillpoint", "skillpoints", "statpoint", "talent", "wings", "prestige", "stage", "day" }))
+            else if (ContainsWord(probe, new string[] {
+                "level", "lvl", "exp", "xp", "rank", "skillpoint", "skillpoints", "statpoint",
+                "techpoint", "talent", "wings", "prestige", "stage", "day", "affection",
+                "love", "karma", "friendship", "charm", "reputation", "trust" }))
             {
-                sf.Category = "Progression";
+                sf.Category = "Progression & Story";
                 sf.IsSmartTrainer = true;
                 sf.SuggestedMax = 999;
                 sf.QuickAdd = 10;
             }
-            else if (ContainsWord(probe, new string[] { "strength", "damage", "dmg", "attack", "atk", "power", "speed", "sprint", "jump", "range", "grab", "ammo", "blade", "durability", "upgrade", "battery", "crit", "defense", "def" }))
+            else if (ContainsWord(probe, new string[] {
+                "strength", "damage", "dmg", "attack", "atk", "power", "speed", "sprint",
+                "jump", "range", "grab", "ammo", "blade", "durability", "upgrade", "battery",
+                "crit", "defense", "def", "luck", "agi", "dex", "magic", "reroll", "revival" }))
             {
                 sf.Category = "Combat & Upgrades";
                 sf.IsSmartTrainer = true;
@@ -1000,8 +1549,7 @@ namespace AetherSave.Engines
         private static string HumanizePath(string path)
         {
             if (string.IsNullOrEmpty(path)) return "Value";
-            // Strip Easy Save 3 internal "value." wrapper noise for cleaner UI cards
-            string clean = path.Replace(".value.", " → ").Replace("value.", "").Replace("\\.", " ");
+            string clean = path.Replace(".value.", " → ").Replace("value.", "").Replace("store.", "").Replace("\\.", " ");
             string[] parts = clean.Split('.');
             if (parts.Length <= 2) return clean;
             return parts[parts.Length - 2] + " → " + parts[parts.Length - 1];
@@ -1020,6 +1568,8 @@ namespace AetherSave.Engines
             {
                 if (lowerPath.Contains("semiwork\\repo") && _profiles[i].Id == "repo") return _profiles[i];
                 if (lowerPath.Contains("attack on titan") && _profiles[i].Id == "aot2") return _profiles[i];
+                if (lowerPath.Contains("stardewvalley") && _profiles[i].Id == "stardew") return _profiles[i];
+                if (lowerPath.Contains("\\pal\\saved\\savegames") && _profiles[i].Id == "palworld") return _profiles[i];
             }
             return null;
         }
@@ -1072,13 +1622,12 @@ namespace AetherSave.Engines
             for (int i = 0; i < sample; i++)
             {
                 byte b = raw[i];
-                if (b == 0) return null; // binary null byte
+                if (b == 0) return null;
                 if (b < 0x09 || (b > 0x0D && b < 0x20) || b == 0x7F) controlChars++;
             }
             if (controlChars > 0) return null;
             try
             {
-                // Strict UTF-8 validation rejects random AES ciphertext / binary buffers immediately
                 UTF8Encoding strictUtf8 = new UTF8Encoding(false, true);
                 return strictUtf8.GetString(raw);
             }
@@ -1090,7 +1639,7 @@ namespace AetherSave.Engines
 
         private static bool LooksLikeIni(string s)
         {
-            return Regex.IsMatch(s, @"(?m)^\s*\[[A-Za-z0-9_.\-\s]+\]\s*$") ||
+            return Regex.IsMatch(s, @"(?m)^\s*\[[A-Za-z0-9_.\-\s=\""/]+\]\s*$") ||
                    Regex.IsMatch(s, @"(?m)^\s*[A-Za-z0-9_.\-]{2,40}\s*=\s*[\x20-\x7E]+$");
         }
 

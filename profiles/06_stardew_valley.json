@@ -1,0 +1,39 @@
+{
+  "id": "stardew",
+  "title": "Stardew Valley",
+  "developer": "ConcernedApe",
+  "engine": "MonoGame / XML Save",
+  "modeBadge": "SAVE EDITOR + LIVE TRAINER",
+  "accentColor": "#10B981",
+  "processNames": "Stardew Valley",
+  "savePaths": [
+    "%APPDATA%\\StardewValley\\Saves"
+  ],
+  "filePattern": "*",
+  "saveFormat": "xml",
+  "es3Password": "",
+  "notes": "Edits Stardew Valley XML farm saves (Money, TotalMoneyEarned, MaxHealth, MaxStamina, QiGems, Luck) with automatic pre-save backups.",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "sv_gold",
+      "label": "Max Gold (9,999,999g)",
+      "description": "Scan current Gold (Int32) -> buy seeds -> Next Scan -> Lock/Set 9,999,999",
+      "category": "Economy",
+      "hotkey": "F1",
+      "valueType": "int32",
+      "defaultValue": "9999999",
+      "hint": "Int32 exact Gold"
+    },
+    {
+      "id": "sv_energy",
+      "label": "Infinite Energy / Stamina",
+      "description": "Scan current Stamina (Float, e.g. 270) -> swing tool -> Decreased -> Freeze F2",
+      "category": "Survival",
+      "hotkey": "F2",
+      "valueType": "float",
+      "defaultValue": "500",
+      "hint": "Float Stamina"
+    }
+  ]
+}

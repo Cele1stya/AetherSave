@@ -1,0 +1,49 @@
+{
+  "id": "palworld",
+  "title": "Palworld (Solo / Offline)",
+  "developer": "Pocketpair",
+  "engine": "Unreal Engine 5 (PlZ Compressed GVAS)",
+  "modeBadge": "COMPRESSED GVAS + LIVE TRAINER",
+  "accentColor": "#38BDF8",
+  "processNames": "Palworld-Win64-Shipping",
+  "savePaths": [
+    "%LOCALAPPDATA%\\Pal\\Saved\\SaveGames"
+  ],
+  "filePattern": "*.sav",
+  "saveFormat": "unreal-gvas",
+  "es3Password": "",
+  "notes": "Unpacks & repacks Unreal Engine 5 PlZ single/double Zlib compressed GVAS .sav files automatically, plus Live Memory Trainer for Solo/Local worlds.",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "pal_tech",
+      "label": "Infinite Technology Points (999)",
+      "description": "Scan current Tech Points (Int32) -> unlock 1 recipe -> Next Scan -> Lock 999",
+      "category": "Progression",
+      "hotkey": "F1",
+      "valueType": "int32",
+      "defaultValue": "999",
+      "hint": "Int32 Tech Points"
+    },
+    {
+      "id": "pal_stat",
+      "label": "Bonus Stat Points (99)",
+      "description": "Scan available Stat Points (Int32) on level up -> spend 1 -> Next Scan -> Set 99",
+      "category": "Progression",
+      "hotkey": "F2",
+      "valueType": "int32",
+      "defaultValue": "99",
+      "hint": "Int32 Stat Points"
+    },
+    {
+      "id": "pal_stamina",
+      "label": "Infinite Stamina",
+      "description": "Use Range/Bar Scan or Int32/Float while sprinting -> Decreased -> Freeze F3",
+      "category": "Survival",
+      "hotkey": "F3",
+      "valueType": "float",
+      "defaultValue": "1000",
+      "hint": "Float Stamina"
+    }
+  ]
+}

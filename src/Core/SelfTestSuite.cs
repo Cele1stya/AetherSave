@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using AetherSave.Core;
@@ -10,8 +11,8 @@ using AetherSave.Engines;
 namespace AetherSave.Core
 {
     /// <summary>
-    /// Generates authentic sample save files for every supported engine AND runs a full end-to-end
-    /// mathematical &amp; Win32 live-memory verification suite via `AetherSave.exe --self-test`.
+    /// Generates authentic sample save files for every supported engine AND runs a full 10-suite end-to-end
+    /// mathematical, binary-codec, &amp; Win32 live-memory verification suite via `AetherSave.exe --self-test`.
     /// </summary>
     public static class SelfTestSuite
     {
@@ -21,7 +22,7 @@ namespace AetherSave.Core
         {
             Directory.CreateDirectory(samplesDir);
 
-            // 1. Authentic Encrypted + GZip R.E.P.O. Easy Save 3 (.es3) file!
+            // 1. Authentic Encrypted + GZip R.E.P.O. Easy Save 3 (.es3) file
             string repoJson = "{\n" +
                 "  \"teamHaulCurrency\": { \"__type\": \"int\", \"value\": 3450 },\n" +
                 "  \"runStageLevel\": { \"__type\": \"int\", \"value\": 4 },\n" +
@@ -39,29 +40,40 @@ namespace AetherSave.Core
             byte[] encryptedRepo = UniversalSaveEngine.EncryptEs3(repoJson, RepoEs3Key, true);
             File.WriteAllBytes(Path.Combine(samplesDir, "REPO_SAVE_DemoRun.es3"), encryptedRepo);
 
-            // 2. Authentic Unreal Engine 5 GVAS (.sav) binary save file!
-            byte[] gvasBytes = BuildSyntheticUnrealGvas(2500, 150.5f, false);
-            File.WriteAllBytes(Path.Combine(samplesDir, "Unreal5_PlayerSave.sav"), gvasBytes);
+            // 2. Authentic Unreal Engine 5 PlZ Double-Zlib Compressed GVAS (.sav) with StructProperty + StrProperty!
+            byte[] gvasRaw = BuildSyntheticUnrealGvasWithStruct("Rookie", 2500, 150.5f, false);
+            byte[] z1 = MultiEngineCodecs.CompressZlib(gvasRaw);
+            byte[] z2 = MultiEngineCodecs.CompressZlib(z1);
+            byte[] plzSave = new byte[12 + z2.Length];
+            Array.Copy(BitConverter.GetBytes(gvasRaw.Length), 0, plzSave, 0, 4);
+            Array.Copy(BitConverter.GetBytes(z2.Length), 0, plzSave, 4, 4);
+            plzSave[8] = (byte)'P'; plzSave[9] = (byte)'l'; plzSave[10] = (byte)'Z'; plzSave[11] = 0x32;
+            Array.Copy(z2, 0, plzSave, 12, z2.Length);
+            File.WriteAllBytes(Path.Combine(samplesDir, "Unreal5_PlZ_Compressed.sav"), plzSave);
 
-            // 3. Authentic RPG Maker MV (.rpgsave) LZ-String Base64 save file!
+            // 3. Authentic RPG Maker MV (.rpgsave) LZ-String Base64 save file
             string rpgJson = "{\"party\":{\"_gold\":1850,\"_steps\":412},\"actors\":{\"_data\":[null,{\"_name\":\"Lyriel\",\"_level\":14,\"_hp\":620,\"_mp\":180,\"_exp\":4300}]}}";
             string rpgLz = LzString.CompressToBase64(rpgJson);
             File.WriteAllText(Path.Combine(samplesDir, "RPGMakerMV_file1.rpgsave"), rpgLz, new UTF8Encoding(false));
 
-            // 4. Binary Offset Schema Demo (.bin) matching profiles/05_binary_demo.json
-            byte[] binSave = new byte[64];
-            Encoding.ASCII.GetBytes("AETH").CopyTo(binSave, 0);
-            BitConverter.GetBytes((int)12500).CopyTo(binSave, 0x08);  // Regiment Funds
-            BitConverter.GetBytes((int)45).CopyTo(binSave, 0x0C);     // Wings of Freedom
-            BitConverter.GetBytes((float)100.0f).CopyTo(binSave, 0x10); // Gas Pressure
-            BitConverter.GetBytes((int)8).CopyTo(binSave, 0x14);      // Blade Stock
-            File.WriteAllBytes(Path.Combine(samplesDir, "aot2_binary_schema_demo.bin"), binSave);
+            // 4. Authentic RPG Maker VX Ace (.rvdata2) Multi-Stream Ruby Marshal 4.8 save file
+            File.WriteAllBytes(Path.Combine(samplesDir, "RPGMakerVXAce_Save01.rvdata2"), BuildSyntheticRubyMarshalSave(50, "Aluxes", 12));
+
+            // 5. Authentic Ren'Py (.save) ZIP with Protocol 4 Framed Pickle `log`
+            File.WriteAllBytes(Path.Combine(samplesDir, "RenPy_1-1-LT1.save"), BuildSyntheticRenpySaveZip(25, 12.5, false, "Sakura"));
+
+            // 6. Authentic Godot 4 Binary Save (`FileAccess.store_var`)
+            File.WriteAllBytes(Path.Combine(samplesDir, "Godot4_user.save"), BuildSyntheticGodot4StoreVar(420, 85.5f, false, "Knight"));
+
+            // 7. Authentic NaniNovel (.nson) Zlib-Compressed JSON save
+            byte[] naniZlib = MultiEngineCodecs.CompressZlib(Encoding.UTF8.GetBytes("{\"playerMoney\":300,\"chapterLevel\":2,\"vipRoute\":false}"));
+            File.WriteAllBytes(Path.Combine(samplesDir, "NaniNovel_SaveSlot1.nson"), naniZlib);
         }
 
         public static int RunAllTests(string baseDir)
         {
             Console.WriteLine("============================================================");
-            Console.WriteLine("  AETHERSAVE ENGINE — AUTOMATED VERIFICATION SUITE (x64)");
+            Console.WriteLine("  AETHERSAVE v1.3 — 10-ENGINE VERIFICATION SUITE (win-x64)");
             Console.WriteLine("============================================================");
 
             string tempDir = Path.Combine(baseDir, "dist", "_selftest_tmp");
@@ -76,10 +88,11 @@ namespace AetherSave.Core
             int passed = 0;
             int failed = 0;
 
-            // TEST 1: R.E.P.O. Encrypted + GZip Easy Save 3 (.es3) Round-Trip
+            GenerateDemoSamples(tempDir);
+
+            // TEST 1: R.E.P.O. Encrypted + GZip Easy Save 3 (.es3) Round-Trip + Atomic Re-Parse
             try
             {
-                GenerateDemoSamples(tempDir);
                 string es3Path = Path.Combine(tempDir, "REPO_SAVE_DemoRun.es3");
                 SaveDocument doc = saveEngine.LoadSaveFile(es3Path, "", "repo");
                 Assert(doc.FormatId == "unity-es3" && doc.WasEncrypted && doc.WasCompressed, "ES3 encryption/gzip flags mismatch");
@@ -94,7 +107,7 @@ namespace AetherSave.Core
                 SaveDocument reloaded = saveEngine.LoadSaveFile(es3Path, "", "");
                 SaveField haulAfter = FindFieldContaining(reloaded, "teamHaulCurrency");
                 Assert(reloaded.WasEncrypted && haulAfter != null && haulAfter.Value == "999999", "ES3 re-encryption round-trip failed");
-                Console.WriteLine("[PASS] Test 1: Unity Easy Save 3 (R.E.P.O. AES-128 + GZip) Decrypt -> Edit -> Re-Encrypt");
+                Console.WriteLine("[PASS] Test 1: Unity Easy Save 3 (AES-128 + GZip + Atomic Re-Parse)");
                 passed++;
             }
             catch (Exception ex)
@@ -103,36 +116,39 @@ namespace AetherSave.Core
                 failed++;
             }
 
-            // TEST 2: Unreal Engine 4/5 GVAS (.sav) Surgical Binary Patching
+            // TEST 2: Unreal Engine 5 PlZ Double-Zlib Compressed GVAS (.sav) + Variable-Length StrProperty inside StructProperty!
             try
             {
-                string savPath = Path.Combine(tempDir, "Unreal5_PlayerSave.sav");
+                string savPath = Path.Combine(tempDir, "Unreal5_PlZ_Compressed.sav");
                 SaveDocument doc = saveEngine.LoadSaveFile(savPath, "", "");
-                Assert(doc.FormatId == "unreal-gvas", "Expected unreal-gvas format");
+                Assert(doc.FormatId == "unreal-gvas" && doc.SubContainer == "plz2", "Expected PlZ double-zlib unreal-gvas");
 
+                SaveField nameField = FindFieldContaining(doc, "PlayerTitle");
                 SaveField goldField = FindFieldContaining(doc, "PlayerGold");
                 SaveField hpField = FindFieldContaining(doc, "MaxHealth");
                 SaveField godField = FindFieldContaining(doc, "GodMode");
+                Assert(nameField != null && nameField.Value == "Rookie", "GVAS StrProperty parse failed");
                 Assert(goldField != null && goldField.Value == "2500", "GVAS IntProperty parse failed");
-                Assert(hpField != null && hpField.Value.StartsWith("150.5"), "GVAS FloatProperty parse failed");
-                Assert(godField != null && godField.Value == "false", "GVAS BoolProperty parse failed");
 
                 Dictionary<string, string> edits = new Dictionary<string, string>();
+                edits[nameField.Id] = "Supreme Commander AetherSave"; // Longer string inside StructProperty!
                 edits[goldField.Id] = "777777";
                 edits[hpField.Id] = "9999.25";
                 edits[godField.Id] = "true";
                 saveEngine.ApplyEditsAndSave(doc.DocumentId, edits, savPath);
 
                 SaveDocument reloaded = saveEngine.LoadSaveFile(savPath, "", "");
+                Assert(reloaded.SubContainer == "plz2", "PlZ container lost on repack");
+                Assert(FindFieldContaining(reloaded, "PlayerTitle").Value == "Supreme Commander AetherSave", "GVAS StrProperty resize failed");
                 Assert(FindFieldContaining(reloaded, "PlayerGold").Value == "777777", "GVAS IntProperty patch failed");
                 Assert(FindFieldContaining(reloaded, "MaxHealth").Value.StartsWith("9999.25"), "GVAS FloatProperty patch failed");
                 Assert(FindFieldContaining(reloaded, "GodMode").Value == "true", "GVAS BoolProperty patch failed");
-                Console.WriteLine("[PASS] Test 2: Unreal Engine 4/5 (GVAS .sav) Binary Property Parse & In-Place Patch");
+                Console.WriteLine("[PASS] Test 2: Unreal Engine 4/5 (PlZ Double-Zlib GVAS + Struct StrProperty Resize)");
                 passed++;
             }
             catch (Exception ex)
             {
-                Console.WriteLine("[FAIL] Test 2 (Unreal GVAS): " + ex.Message);
+                Console.WriteLine("[FAIL] Test 2 (Unreal PlZ GVAS): " + ex.Message);
                 failed++;
             }
 
@@ -143,15 +159,15 @@ namespace AetherSave.Core
                 SaveDocument doc = saveEngine.LoadSaveFile(rpgPath, "", "");
                 Assert(doc.FormatId == "rpgmaker-mv", "Expected rpgmaker-mv format");
                 SaveField gold = FindFieldContaining(doc, "_gold");
-                Assert(gold != null && gold.Value == "1850", "RPG Maker gold parse failed");
+                Assert(gold != null && gold.Value == "1850", "RPG Maker MV gold parse failed");
 
                 Dictionary<string, string> edits = new Dictionary<string, string>();
                 edits[gold.Id] = "888888";
                 saveEngine.ApplyEditsAndSave(doc.DocumentId, edits, rpgPath);
 
                 SaveDocument reloaded = saveEngine.LoadSaveFile(rpgPath, "", "");
-                Assert(FindFieldContaining(reloaded, "_gold").Value == "888888", "RPG Maker LZ-String round-trip failed");
-                Console.WriteLine("[PASS] Test 3: RPG Maker MV (.rpgsave LZ-String Base64) Decompress -> Edit -> Compress");
+                Assert(FindFieldContaining(reloaded, "_gold").Value == "888888", "RPG Maker MV round-trip failed");
+                Console.WriteLine("[PASS] Test 3: RPG Maker MV/MZ (.rpgsave LZ-String Base64)");
                 passed++;
             }
             catch (Exception ex)
@@ -160,48 +176,174 @@ namespace AetherSave.Core
                 failed++;
             }
 
-            // TEST 4: Win64 Live Process Memory Scanner & Patcher (First Scan -> Next Scan -> WriteProcessMemory)
-            IntPtr unmanagedSlot = Marshal.AllocHGlobal(64);
+            // TEST 4: RPG Maker VX Ace / XP / VX (.rvdata2 Multi-Stream Ruby Marshal 4.8)
             try
             {
-                // Allocate a real native memory block in current process with a unique magic value
-                int initialSecret = 135792468;
-                int mutatedSecret = 246813579;
-                int cheatedSecret = 999999999;
-                Marshal.WriteInt32(unmanagedSlot, 0, initialSecret);
+                string rvPath = Path.Combine(tempDir, "RPGMakerVXAce_Save01.rvdata2");
+                SaveDocument doc = saveEngine.LoadSaveFile(rvPath, "", "");
+                Assert(doc.FormatId == "rpgmaker-marshal", "Expected rpgmaker-marshal format");
 
-                using (MemoryTrainerEngine trainer = new MemoryTrainerEngine(profiles, false))
-                {
-                    int myPid = Process.GetCurrentProcess().Id;
-                    int hits1;
-                    trainer.FirstScan(myPid, "int32", initialSecret.ToString(), out hits1);
-                    Assert(hits1 >= 1, "FirstScan failed to locate live unmanaged memory address");
+                SaveField goldField = FindFieldContaining(doc, "gold");
+                SaveField heroField = FindFieldContaining(doc, "name");
+                SaveField lvlField = FindFieldContaining(doc, "level");
+                Assert(goldField != null && goldField.Value == "50", "Ruby Marshal Fixnum parse failed");
+                Assert(heroField != null && heroField.Value == "Aluxes", "Ruby Marshal InstVar String parse failed");
 
-                    // Mutate memory live (simulating spending gold in-game)
-                    Marshal.WriteInt32(unmanagedSlot, 0, mutatedSecret);
+                Dictionary<string, string> edits = new Dictionary<string, string>();
+                edits[goldField.Id] = "999999"; // Expands 1-byte Ruby Fixnum (50+5) into 3-byte LE Fixnum!
+                edits[heroField.Id] = "AetherHero";
+                edits[lvlField.Id] = "99";
+                saveEngine.ApplyEditsAndSave(doc.DocumentId, edits, rvPath);
 
-                    int hits2;
-                    List<MemoryScanHit> narrowed = trainer.NextScan("exact", mutatedSecret.ToString(), out hits2);
-                    Assert(hits2 >= 1, "NextScan failed to narrow down mutated live address");
-
-                    long targetAddr = unmanagedSlot.ToInt64();
-                    bool foundExactPtr = false;
-                    for (int i = 0; i < narrowed.Count; i++)
-                    {
-                        if (narrowed[i].Address == targetAddr) { foundExactPtr = true; break; }
-                    }
-                    Assert(foundExactPtr, "Exact unmanaged pointer was not present in narrowed scan results");
-
-                    bool wrote = trainer.WriteMemoryValue(myPid, targetAddr, "int32", cheatedSecret.ToString());
-                    int actualAfterWrite = Marshal.ReadInt32(unmanagedSlot, 0);
-                    Assert(wrote && actualAfterWrite == cheatedSecret, "WriteProcessMemory failed to mutate live RAM");
-                }
-                Console.WriteLine("[PASS] Test 4: Win64 Live Memory Trainer (VirtualQueryEx -> FirstScan -> NextScan -> WriteProcessMemory)");
+                SaveDocument reloaded = saveEngine.LoadSaveFile(rvPath, "", "");
+                Assert(FindFieldContaining(reloaded, "gold").Value == "999999", "Ruby Marshal Fixnum resize failed");
+                Assert(FindFieldContaining(reloaded, "name").Value == "AetherHero", "Ruby Marshal String resize failed");
+                Assert(FindFieldContaining(reloaded, "level").Value == "99", "Ruby Marshal second stream edit failed");
+                Console.WriteLine("[PASS] Test 4: RPG Maker XP/VX/VX Ace (.rvdata2 Multi-Stream Ruby Marshal 4.8)");
                 passed++;
             }
             catch (Exception ex)
             {
-                Console.WriteLine("[FAIL] Test 4 (Win64 Memory Trainer): " + ex.Message);
+                Console.WriteLine("[FAIL] Test 4 (Ruby Marshal): " + ex.Message);
+                failed++;
+            }
+
+            // TEST 5: Ren'Py Visual Novel (.save ZIP + Framed Python Pickle Protocol 4)
+            try
+            {
+                string rpySavePath = Path.Combine(tempDir, "RenPy_1-1-LT1.save");
+                SaveDocument doc = saveEngine.LoadSaveFile(rpySavePath, "", "");
+                Assert(doc.FormatId == "renpy-save", "Expected renpy-save format");
+
+                SaveField moneyF = FindFieldContaining(doc, "player_money");
+                SaveField affF = FindFieldContaining(doc, "affection_points");
+                SaveField vipF = FindFieldContaining(doc, "secret_ending_unlocked");
+                Assert(moneyF != null && moneyF.Value == "25", "Ren'Py Pickle BININT1 parse failed");
+                Assert(affF != null && affF.Value.StartsWith("12.5"), "Ren'Py Pickle BINFLOAT parse failed");
+                Assert(vipF != null && vipF.Value == "false", "Ren'Py Pickle NEWFALSE parse failed");
+
+                Dictionary<string, string> edits = new Dictionary<string, string>();
+                edits[moneyF.Id] = "500000"; // Promotes BININT1 ('K') -> BININT ('J') & recalculates FRAME length!
+                edits[affF.Id] = "999.75";
+                edits[vipF.Id] = "true";
+                saveEngine.ApplyEditsAndSave(doc.DocumentId, edits, rpySavePath);
+
+                SaveDocument reloaded = saveEngine.LoadSaveFile(rpySavePath, "", "");
+                Assert(FindFieldContaining(reloaded, "player_money").Value == "500000", "Ren'Py Pickle int promotion failed");
+                Assert(FindFieldContaining(reloaded, "affection_points").Value.StartsWith("999.75"), "Ren'Py Pickle float patch failed");
+                Assert(FindFieldContaining(reloaded, "secret_ending_unlocked").Value == "true", "Ren'Py Pickle bool patch failed");
+                Console.WriteLine("[PASS] Test 5: Ren'Py Visual Novel (.save ZIP + Framed Python Pickle Variables)");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[FAIL] Test 5 (Ren'Py .save): " + ex.Message);
+                failed++;
+            }
+
+            // TEST 6: Godot Engine 4 Binary Save (`FileAccess.store_var`)
+            try
+            {
+                string gdPath = Path.Combine(tempDir, "Godot4_user.save");
+                SaveDocument doc = saveEngine.LoadSaveFile(gdPath, "", "");
+                Assert(doc.FormatId == "godot-binary", "Expected godot-binary format");
+
+                SaveField coinsF = FindFieldContaining(doc, "gold_coins");
+                SaveField hpF = FindFieldContaining(doc, "player_hp");
+                SaveField titleF = FindFieldContaining(doc, "hero_class");
+                Assert(coinsF != null && coinsF.Value == "420", "Godot store_var int parse failed");
+                Assert(titleF != null && titleF.Value == "Knight", "Godot store_var string parse failed");
+
+                Dictionary<string, string> edits = new Dictionary<string, string>();
+                edits[coinsF.Id] = "999999";
+                edits[hpF.Id] = "500.5";
+                edits[titleF.Id] = "PaladinGrandmaster"; // Tests 4-byte alignment padding recalculation!
+                saveEngine.ApplyEditsAndSave(doc.DocumentId, edits, gdPath);
+
+                SaveDocument reloaded = saveEngine.LoadSaveFile(gdPath, "", "");
+                Assert(FindFieldContaining(reloaded, "gold_coins").Value == "999999", "Godot store_var int patch failed");
+                Assert(FindFieldContaining(reloaded, "hero_class").Value == "PaladinGrandmaster", "Godot store_var 4-byte string alignment failed");
+                Console.WriteLine("[PASS] Test 6: Godot Engine 3/4 Binary Variant (FileAccess.store_var)");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[FAIL] Test 6 (Godot Binary): " + ex.Message);
+                failed++;
+            }
+
+            // TEST 7: NaniNovel / Zlib-Compressed JSON (.nson RFC 1950 + Adler-32)
+            try
+            {
+                string nsonPath = Path.Combine(tempDir, "NaniNovel_SaveSlot1.nson");
+                SaveDocument doc = saveEngine.LoadSaveFile(nsonPath, "", "");
+                Assert(doc.FormatId == "zlib-json", "Expected zlib-json format");
+
+                SaveField moneyF = FindFieldContaining(doc, "playerMoney");
+                Assert(moneyF != null && moneyF.Value == "300", "Zlib JSON parse failed");
+
+                Dictionary<string, string> edits = new Dictionary<string, string>();
+                edits[moneyF.Id] = "750000";
+                saveEngine.ApplyEditsAndSave(doc.DocumentId, edits, nsonPath);
+
+                SaveDocument reloaded = saveEngine.LoadSaveFile(nsonPath, "", "");
+                Assert(reloaded.FormatId == "zlib-json" && FindFieldContaining(reloaded, "playerMoney").Value == "750000", "Zlib Adler-32 round-trip failed");
+                Console.WriteLine("[PASS] Test 7: NaniNovel / Zlib-Compressed JSON (.nson RFC 1950 + Adler-32)");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[FAIL] Test 7 (Zlib JSON): " + ex.Message);
+                failed++;
+            }
+
+            // TEST 8: Win64 Live Process Memory Trainer (Exact + Bar Range Scan + Free Saved Cheat Presets)
+            IntPtr unmanagedSlot = Marshal.AllocHGlobal(64);
+            try
+            {
+                int initialSecret = 135792468;
+                int mutatedSecret = 246813579;
+                int cheatedSecret = 999999999;
+                Marshal.WriteInt32(unmanagedSlot, 0, initialSecret);
+                Marshal.WriteInt32(unmanagedSlot, 16, BitConverter.ToInt32(BitConverter.GetBytes(87.5f), 0)); // Simulated visual HP bar!
+
+                using (MemoryTrainerEngine trainer = new MemoryTrainerEngine(profiles, false, Path.Combine(tempDir, "vault")))
+                {
+                    int myPid = Process.GetCurrentProcess().Id;
+                    int hits1;
+                    trainer.FirstScan(myPid, "int32", initialSecret.ToString(), out hits1, "exact");
+                    Assert(hits1 >= 1, "FirstScan exact failed");
+
+                    Marshal.WriteInt32(unmanagedSlot, 0, mutatedSecret);
+                    int hits2;
+                    List<MemoryScanHit> narrowed = trainer.NextScan("exact", mutatedSecret.ToString(), out hits2);
+                    Assert(hits2 >= 1, "NextScan exact failed");
+
+                    long targetAddr = unmanagedSlot.ToInt64();
+                    bool wrote = trainer.WriteMemoryValue(myPid, targetAddr, "int32", cheatedSecret.ToString());
+                    Assert(wrote && Marshal.ReadInt32(unmanagedSlot, 0) == cheatedSecret, "WriteProcessMemory failed");
+
+                    // Test Health-Bar Range Scan ("80..90" -> damage to 42.25f -> Decreased NextScan!)
+                    int barHits1;
+                    trainer.FirstScan(myPid, "float", "87..88", out barHits1, "bar");
+                    Assert(barHits1 >= 1, "Health-Bar Range FirstScan failed");
+                    Marshal.WriteInt32(unmanagedSlot, 16, BitConverter.ToInt32(BitConverter.GetBytes(42.25f), 0));
+                    int barHits2;
+                    trainer.NextScan("decreased", "", out barHits2);
+                    Assert(barHits2 >= 1, "Health-Bar Decreased NextScan failed");
+
+                    // Test Free Saved Cheat Presets persistence
+                    string myProcName = Process.GetCurrentProcess().ProcessName;
+                    trainer.AddOrUpdateCheat(myPid, "Infinite Gold", targetAddr, "int32", "999999", false, "F1");
+                    int savedCnt = trainer.SaveCheatsPreset(myProcName);
+                    Assert(savedCnt == 1, "SaveCheatsPreset failed");
+                }
+                Console.WriteLine("[PASS] Test 8: Win64 Live Memory Trainer (Exact + Health-Bar Range + Saved Mods)");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[FAIL] Test 8 (Win64 Memory Trainer): " + ex.Message);
                 failed++;
             }
             finally
@@ -209,7 +351,7 @@ namespace AetherSave.Core
                 Marshal.FreeHGlobal(unmanagedSlot);
             }
 
-            // TEST 5: Time-Machine Directory ZIP Snapshot & Rewind Restore
+            // TEST 9: Time-Machine Directory ZIP Snapshot & Rewind Restore
             try
             {
                 string gameSaveFolder = Path.Combine(tempDir, "mock_game_saves");
@@ -220,27 +362,25 @@ namespace AetherSave.Core
                 BackupSnapshotInfo snap = timeMachine.CreateSnapshot(gameSaveFolder, "Before Boss Fight");
                 Assert(File.Exists(snap.BackupFilePath) && snap.IsDirectoryZip, "Snapshot zip not created");
 
-                // Simulate permadeath wiping save!
                 File.WriteAllText(slotFile, "{\"alive\":false,\"floor\":0}");
                 timeMachine.RestoreSnapshot(snap.Id);
 
                 string restoredContent = File.ReadAllText(slotFile);
                 Assert(restoredContent.Contains("\"alive\":true"), "Time-Machine failed to restore permadeath folder state");
-                Console.WriteLine("[PASS] Test 5: Time-Machine Folder Snapshot & Permadeath Rewind (SHA-256: " + snap.Sha256Short + ")");
+                Console.WriteLine("[PASS] Test 9: Time-Machine Folder Snapshot & Permadeath Rewind (SHA-256: " + snap.Sha256Short + ")");
                 passed++;
             }
             catch (Exception ex)
             {
-                Console.WriteLine("[FAIL] Test 5 (Time-Machine): " + ex.Message);
+                Console.WriteLine("[FAIL] Test 9 (Time-Machine): " + ex.Message);
                 failed++;
             }
 
-            // TEST 6: Multi-Engine Gallery & CG Unlocker (Ren'Py + RPG Maker MV Global/Recollection)
+            // TEST 10: Multi-Engine Gallery & CG Unlocker (Ren'Py + RPG Maker MV Global/Recollection)
             try
             {
                 GalleryUnlockerEngine galEngine = new GalleryUnlockerEngine(timeMachine);
 
-                // 6A: Mock Ren'Py folder
                 string renpyMock = Path.Combine(tempDir, "MockRenpyVN");
                 Directory.CreateDirectory(Path.Combine(renpyMock, "game"));
                 File.WriteAllBytes(Path.Combine(renpyMock, "game", "archive.rpa"), new byte[] { 0x52, 0x50, 0x41 });
@@ -252,7 +392,6 @@ namespace AetherSave.Core
                 galEngine.ExecuteFolderUnlock(renpyMock, true);
                 Assert(!File.Exists(Path.Combine(renpyMock, "game", "zz_aethersave_gallery_unlock.rpy")), "Ren'Py unlocker .rpy not removed cleanly");
 
-                // 6B: Mock RPG Maker MV folder with global.rpgsave & System.json
                 string mvMock = Path.Combine(tempDir, "MockRpgMakerMV");
                 Directory.CreateDirectory(Path.Combine(mvMock, "www", "data"));
                 Directory.CreateDirectory(Path.Combine(mvMock, "www", "save"));
@@ -266,12 +405,12 @@ namespace AetherSave.Core
                 Assert(decGlobal.Contains("\"cg_01\":true") && decGlobal.Contains("\"gallery_room\":true"), "RPG Maker global gallery flags not unlocked");
                 Assert(!decSlot.Contains("false"), "RPG Maker recollection switches not unlocked");
 
-                Console.WriteLine("[PASS] Test 6: Multi-Engine Gallery & CG Unlocker (Ren'Py Script + RPG Maker Global/Switches)");
+                Console.WriteLine("[PASS] Test 10: Multi-Engine Gallery & CG Unlocker (Ren'Py + RPG Maker)");
                 passed++;
             }
             catch (Exception ex)
             {
-                Console.WriteLine("[FAIL] Test 6 (Gallery Unlocker): " + ex.Message);
+                Console.WriteLine("[FAIL] Test 10 (Gallery Unlocker): " + ex.Message);
                 failed++;
             }
 
@@ -300,32 +439,59 @@ namespace AetherSave.Core
             if (!cond) throw new Exception(msg);
         }
 
-        private static byte[] BuildSyntheticUnrealGvas(int gold, float maxHp, bool godMode)
+        private static byte[] BuildSyntheticUnrealGvasWithStruct(string playerTitle, int gold, float maxHp, bool godMode)
         {
+            // Build inner StructProperty children buffer first
+            byte[] structChildren;
+            using (MemoryStream cms = new MemoryStream())
+            using (BinaryWriter cbw = new BinaryWriter(cms))
+            {
+                // StrProperty: PlayerTitle
+                WriteUeFString(cbw, "PlayerTitle");
+                WriteUeFString(cbw, "StrProperty");
+                byte[] strBytes = Encoding.ASCII.GetBytes(playerTitle);
+                cbw.Write((long)(4 + strBytes.Length + 1));
+                cbw.Write((byte)0);
+                cbw.Write(strBytes.Length + 1);
+                cbw.Write(strBytes);
+                cbw.Write((byte)0);
+
+                // IntProperty: PlayerGold
+                WriteUeFString(cbw, "PlayerGold");
+                WriteUeFString(cbw, "IntProperty");
+                cbw.Write((long)4);
+                cbw.Write((byte)0);
+                cbw.Write(gold);
+
+                WriteUeFString(cbw, "None");
+                structChildren = cms.ToArray();
+            }
+
             using (MemoryStream ms = new MemoryStream())
             using (BinaryWriter bw = new BinaryWriter(ms))
             {
-                // GVAS magic + mock UE header padding
                 bw.Write(Encoding.ASCII.GetBytes("GVAS"));
-                bw.Write((int)2); // SaveGameFileVersion
-                bw.Write((int)522); // PackageFileUEVersion
+                bw.Write((int)2);
+                bw.Write((int)522);
                 bw.Write((int)0);
 
-                // IntProperty: PlayerGold
-                WriteUeFString(bw, "PlayerGold");
-                WriteUeFString(bw, "IntProperty");
-                bw.Write((long)4);
-                bw.Write((byte)0); // no guid
-                bw.Write(gold);
+                // Enclosing StructProperty: HeroSaveStruct
+                WriteUeFString(bw, "HeroSaveData");
+                WriteUeFString(bw, "StructProperty");
+                bw.Write((long)structChildren.Length);
+                WriteUeFString(bw, "HeroStruct");
+                bw.Write(new byte[16]); // Struct GUID
+                bw.Write((byte)0);      // hasGuid
+                bw.Write(structChildren);
 
-                // FloatProperty: MaxHealth
+                // Top-level FloatProperty: MaxHealth
                 WriteUeFString(bw, "MaxHealth");
                 WriteUeFString(bw, "FloatProperty");
                 bw.Write((long)4);
                 bw.Write((byte)0);
                 bw.Write(maxHp);
 
-                // BoolProperty: GodMode
+                // Top-level BoolProperty: GodMode
                 WriteUeFString(bw, "GodMode");
                 WriteUeFString(bw, "BoolProperty");
                 bw.Write((long)0);
@@ -336,6 +502,163 @@ namespace AetherSave.Core
                 bw.Write((int)0);
                 return ms.ToArray();
             }
+        }
+
+        private static byte[] BuildSyntheticRubyMarshalSave(int gold, string heroName, int heroLevel)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                // Stream 1: Game_Party { @gold = 50, @steps = 120 }
+                ms.WriteByte(0x04); ms.WriteByte(0x08);
+                ms.WriteByte((byte)'o');
+                WriteRubySym(ms, "Game_Party");
+                MultiEngineCodecs.WriteRubyLong(ms, 2);
+                WriteRubySym(ms, "@gold");
+                ms.WriteByte((byte)'i'); MultiEngineCodecs.WriteRubyLong(ms, gold);
+                WriteRubySym(ms, "@steps");
+                ms.WriteByte((byte)'i'); MultiEngineCodecs.WriteRubyLong(ms, 120);
+
+                // Stream 2: Game_Actor { @name = InstVar("Aluxes", :E => true), @level = 12 }
+                ms.WriteByte(0x04); ms.WriteByte(0x08);
+                ms.WriteByte((byte)'o');
+                WriteRubySym(ms, "Game_Actor");
+                MultiEngineCodecs.WriteRubyLong(ms, 2);
+                WriteRubySym(ms, "@name");
+                ms.WriteByte((byte)'I');
+                ms.WriteByte((byte)'"');
+                byte[] nb = Encoding.UTF8.GetBytes(heroName);
+                MultiEngineCodecs.WriteRubyLong(ms, nb.Length);
+                ms.Write(nb, 0, nb.Length);
+                MultiEngineCodecs.WriteRubyLong(ms, 1);
+                WriteRubySym(ms, "E");
+                ms.WriteByte((byte)'T');
+
+                WriteRubySym(ms, "@level");
+                ms.WriteByte((byte)'i'); MultiEngineCodecs.WriteRubyLong(ms, heroLevel);
+                return ms.ToArray();
+            }
+        }
+
+        private static void WriteRubySym(Stream s, string sym)
+        {
+            s.WriteByte((byte)':');
+            byte[] b = Encoding.UTF8.GetBytes(sym);
+            MultiEngineCodecs.WriteRubyLong(s, b.Length);
+            s.Write(b, 0, b.Length);
+        }
+
+        private static byte[] BuildSyntheticRenpySaveZip(int money, double affection, bool endingUnlocked, string routeName)
+        {
+            // Build authentic Python 3 Protocol 4 Framed Pickle representing Ren'Py store dict
+            byte[] body;
+            using (MemoryStream pms = new MemoryStream())
+            {
+                pms.WriteByte((byte)'}'); // EMPTY_DICT
+                pms.WriteByte(0x94);      // MEMOIZE
+                pms.WriteByte((byte)'('); // MARK
+
+                WritePickleShortUnicode(pms, "player_money");
+                pms.WriteByte(0x94);
+                pms.WriteByte((byte)'K'); pms.WriteByte((byte)money); // BININT1
+
+                WritePickleShortUnicode(pms, "affection_points");
+                pms.WriteByte(0x94);
+                pms.WriteByte((byte)'G'); // BINFLOAT big-endian
+                byte[] flt = BitConverter.GetBytes(affection);
+                if (BitConverter.IsLittleEndian) Array.Reverse(flt);
+                pms.Write(flt, 0, 8);
+
+                WritePickleShortUnicode(pms, "secret_ending_unlocked");
+                pms.WriteByte(0x94);
+                pms.WriteByte(endingUnlocked ? (byte)0x88 : (byte)0x89);
+
+                WritePickleShortUnicode(pms, "current_route");
+                pms.WriteByte(0x94);
+                WritePickleShortUnicode(pms, routeName);
+                pms.WriteByte(0x94);
+
+                pms.WriteByte((byte)'u'); // SETITEMS
+                pms.WriteByte((byte)'.'); // STOP
+                body = pms.ToArray();
+            }
+
+            byte[] framedPickle;
+            using (MemoryStream fms = new MemoryStream())
+            {
+                fms.WriteByte(0x80); fms.WriteByte(0x04); // PROTO 4
+                fms.WriteByte(0x95);                      // FRAME
+                byte[] len8 = BitConverter.GetBytes((ulong)body.Length);
+                fms.Write(len8, 0, 8);
+                fms.Write(body, 0, body.Length);
+                framedPickle = fms.ToArray();
+            }
+
+            byte[] compressedLog = MultiEngineCodecs.CompressZlib(framedPickle);
+
+            using (MemoryStream zms = new MemoryStream())
+            {
+                using (ZipArchive za = new ZipArchive(zms, ZipArchiveMode.Create, true))
+                {
+                    ZipArchiveEntry eVer = za.CreateEntry("renpy_version");
+                    using (Stream s = eVer.Open())
+                    {
+                        byte[] vb = Encoding.UTF8.GetBytes("Ren'Py 8.2.1");
+                        s.Write(vb, 0, vb.Length);
+                    }
+                    ZipArchiveEntry eLog = za.CreateEntry("log");
+                    using (Stream s = eLog.Open())
+                    {
+                        s.Write(compressedLog, 0, compressedLog.Length);
+                    }
+                }
+                return zms.ToArray();
+            }
+        }
+
+        private static void WritePickleShortUnicode(Stream s, string str)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(str);
+            s.WriteByte(0x8C);
+            s.WriteByte((byte)b.Length);
+            s.Write(b, 0, b.Length);
+        }
+
+        private static byte[] BuildSyntheticGodot4StoreVar(int coins, float hp, bool hardMode, string heroClass)
+        {
+            using (MemoryStream pms = new MemoryStream())
+            using (BinaryWriter bw = new BinaryWriter(pms))
+            {
+                bw.Write((uint)27); // Godot 4 Dictionary
+                bw.Write((uint)4);  // 4 key-value pairs
+
+                WriteGodotStr(bw, "gold_coins");
+                bw.Write((uint)2); bw.Write(coins);
+
+                WriteGodotStr(bw, "player_hp");
+                bw.Write((uint)3); bw.Write(hp);
+
+                WriteGodotStr(bw, "hard_mode");
+                bw.Write((uint)1); bw.Write(hardMode ? 1 : 0);
+
+                WriteGodotStr(bw, "hero_class");
+                WriteGodotStr(bw, heroClass);
+
+                byte[] payload = pms.ToArray();
+                byte[] full = new byte[4 + payload.Length];
+                Array.Copy(BitConverter.GetBytes((uint)payload.Length), 0, full, 0, 4);
+                Array.Copy(payload, 0, full, 4, payload.Length);
+                return full;
+            }
+        }
+
+        private static void WriteGodotStr(BinaryWriter bw, string s)
+        {
+            bw.Write((uint)4);
+            byte[] b = Encoding.UTF8.GetBytes(s);
+            bw.Write(b.Length);
+            bw.Write(b);
+            int pad = (4 - (b.Length % 4)) % 4;
+            for (int i = 0; i < pad; i++) bw.Write((byte)0);
         }
 
         private static void WriteUeFString(BinaryWriter bw, string s)

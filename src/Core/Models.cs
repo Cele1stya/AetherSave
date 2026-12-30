@@ -38,8 +38,9 @@ namespace AetherSave.Core
         public string DocumentId;
         public string FilePath;
         public string FileName;
-        public string FormatId;       // unity-es3, unreal-gvas, rpgmaker-mv, json, ini, xml, binary-profile, raw-binary
+        public string FormatId;       // unity-es3, unreal-gvas, rpgmaker-mv, rpgmaker-marshal, renpy-save, godot-binary, zlib-json, url-json, json, ini, xml, binary-profile, raw-binary
         public string FormatBadge;
+        public string SubContainer;   // "", "zlib", "u32-zlib", "plz1", "plz2"
         public bool WasEncrypted;
         public bool WasCompressed;
         public string EncryptionKeyUsed;
@@ -57,6 +58,7 @@ namespace AetherSave.Core
             FileName = "";
             FormatId = "unknown";
             FormatBadge = "Unknown";
+            SubContainer = "";
             WasEncrypted = false;
             WasCompressed = false;
             EncryptionKeyUsed = "";
@@ -201,6 +203,12 @@ namespace AetherSave.Core
             IsFrozen = false;
             Hotkey = "";
         }
+    }
+
+    public class SavedCheatPresetFile
+    {
+        public string GameKey;
+        public List<ActiveCheatEntry> Cheats;
     }
 
     public class BackupSnapshotInfo

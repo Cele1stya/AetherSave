@@ -14,8 +14,8 @@ namespace AetherSave.Server
 {
     /// <summary>
     /// Zero-admin Embedded Loopback HTTP/1.1 Desktop Bridge (127.0.0.1 TcpListener — no http.sys URLACL needed!)
-    /// connecting the Glassmorphism UI Window to Native Win64 Memory Trainer, Multi-Engine Save Parser,
-    /// Native Windows File Dialogs, and Time-Machine Vault.
+    /// connecting the Glassmorphism UI Window to Native Win64 Memory Trainer, In-Game TopMost HUD Overlay,
+    /// Multi-Engine Save Parser, Native Windows File Dialogs, and Time-Machine Vault.
     /// </summary>
     public class AetherServer : IDisposable
     {
@@ -28,6 +28,7 @@ namespace AetherSave.Server
         private readonly MemoryTrainerEngine _trainerEngine;
         private readonly TimeMachineEngine _timeMachine;
         private readonly GalleryUnlockerEngine _galleryEngine;
+        private readonly InGameOverlayForm _overlayHud;
         private bool _running;
         private Thread _serverThread;
         public Action OnShutdownRequested;
@@ -42,7 +43,8 @@ namespace AetherSave.Server
             UniversalSaveEngine saveEngine,
             MemoryTrainerEngine trainerEngine,
             TimeMachineEngine timeMachine,
-            GalleryUnlockerEngine galleryEngine)
+            GalleryUnlockerEngine galleryEngine,
+            InGameOverlayForm overlayHud = null)
         {
             _port = port;
             _uiRoot = uiRoot;
@@ -53,6 +55,7 @@ namespace AetherSave.Server
             _trainerEngine = trainerEngine;
             _timeMachine = timeMachine;
             _galleryEngine = galleryEngine;
+            _overlayHud = overlayHud;
 
             _listener = new TcpListener(IPAddress.Loopback, _port);
         }
@@ -199,7 +202,6 @@ namespace AetherSave.Server
             else if (ext == ".svg") contentType = "image/svg+xml";
             else if (ext == ".json") contentType = "application/json; charset=utf-8";
 
-            // 1. Check physical UI directory override if present
             if (!string.IsNullOrEmpty(_uiRoot) && Directory.Exists(_uiRoot))
             {
                 string diskRel = rel.Replace('/', Path.DirectorySeparatorChar);
@@ -211,7 +213,6 @@ namespace AetherSave.Server
                 }
             }
 
-            // 2. Fallback to embedded single-file .exe UI resource!
             string resKey = "UI." + rel.Replace('/', '.').Replace('\\', '.');
             using (Stream resStream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(resKey))
             {
@@ -240,10 +241,12 @@ namespace AetherSave.Server
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 res["appName"] = "AetherSave Studio";
-                res["version"] = "1.0.0";
+                res["version"] = "1.3.0";
                 res["profiles"] = _profiles;
                 res["activeCheats"] = _trainerEngine.GetActiveCheats();
                 res["lastHotkeyEvent"] = _trainerEngine.GetLastHotkeyEvent();
+                res["tacticalSpeed"] = _trainerEngine.GetCurrentTacticalSpeed();
+                res["overlayVisible"] = (_overlayHud != null && !_overlayHud.IsDisposed && _overlayHud.Visible);
                 res["watchedPath"] = _timeMachine.GetWatchedTarget();
                 res["snapshotCount"] = _timeMachine.ListSnapshots().Count;
                 WriteJsonResponse(ns, 200, res);
@@ -436,8 +439,9 @@ namespace AetherSave.Server
                 int pid = (int)GetLong(body, "pid");
                 string vType = GetStr(body, "valueType");
                 string val = GetStr(body, "value");
+                string mode = GetStr(body, "mode");
                 int total;
-                List<MemoryScanHit> hits = _trainerEngine.FirstScan(pid, vType, val, out total);
+                List<MemoryScanHit> hits = _trainerEngine.FirstScan(pid, vType, val, out total, mode);
 
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
@@ -471,6 +475,21 @@ namespace AetherSave.Server
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 res["addresses"] = addrs;
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/trainer/write-once")
+            {
+                int pid = (int)GetLong(body, "pid");
+                long addr = ParseHexOrDecAddress(GetStr(body, "address"));
+                string vType = GetStr(body, "valueType");
+                string targetVal = GetStr(body, "targetValue");
+                bool wrote = _trainerEngine.WriteMemoryValue(pid, addr, vType, targetVal);
+
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = wrote;
+                if (!wrote) res["error"] = "Gagal menulis nilai ke alamat memori tersebut.";
                 WriteJsonResponse(ns, 200, res);
                 return;
             }
@@ -517,6 +536,62 @@ namespace AetherSave.Server
                 _trainerEngine.RemoveCheat(id);
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
+                res["activeCheats"] = _trainerEngine.GetActiveCheats();
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/trainer/speed")
+            {
+                int pid = (int)GetLong(body, "pid");
+                double speed = 1.0;
+                if (body != null && body.ContainsKey("speed") && body["speed"] != null)
+                    double.TryParse(Convert.ToString(body["speed"], CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out speed);
+
+                double applied = _trainerEngine.SetTacticalSpeed(pid, speed);
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["tacticalSpeed"] = applied;
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/trainer/overlay")
+            {
+                bool vis = false;
+                if (_overlayHud != null && !_overlayHud.IsDisposed)
+                {
+                    _overlayHud.Invoke(new MethodInvoker(delegate
+                    {
+                        vis = _overlayHud.ToggleOverlay();
+                    }));
+                }
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["overlayVisible"] = vis;
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/trainer/preset-save")
+            {
+                string procName = GetStr(body, "processName");
+                int count = _trainerEngine.SaveCheatsPreset(procName);
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["savedCount"] = count;
+                WriteJsonResponse(ns, 200, res);
+                return;
+            }
+
+            if (path == "/api/trainer/preset-load")
+            {
+                int pid = (int)GetLong(body, "pid");
+                string procName = GetStr(body, "processName");
+                int count = _trainerEngine.LoadCheatsPreset(pid, procName);
+                Dictionary<string, object> res = new Dictionary<string, object>();
+                res["ok"] = true;
+                res["loadedCount"] = count;
                 res["activeCheats"] = _trainerEngine.GetActiveCheats();
                 WriteJsonResponse(ns, 200, res);
                 return;
@@ -574,6 +649,7 @@ namespace AetherSave.Server
 
             if (path == "/api/app/shutdown")
             {
+                _trainerEngine.ForceResumeTacticalTarget();
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 WriteJsonResponse(ns, 200, res);
@@ -618,8 +694,14 @@ namespace AetherSave.Server
             {
                 using (OpenFileDialog ofd = new OpenFileDialog())
                 {
-                    ofd.Title = "AetherSave — Select Game Save File";
-                    ofd.Filter = "All Game Saves (*.*)|*.*|Unity Easy Save 3 (*.es3)|*.es3|Unreal Engine Save (*.sav)|*.sav|RPG Maker Save (*.rpgsave;*.rmmzsave)|*.rpgsave;*.rmmzsave|JSON / Config (*.json;*.ini;*.xml;*.dat)|*.json;*.ini;*.xml;*.dat";
+                    ofd.Title = "AetherSave — Pilih File Save Game";
+                    ofd.Filter =
+                        "All Supported Saves (*.*)|*.*|" +
+                        "Unity Easy Save 3 (*.es3)|*.es3|" +
+                        "Unreal Engine 4/5 & Compressed (*.sav)|*.sav|" +
+                        "Ren'Py & Godot Saves (*.save;*.tres)|*.save;*.tres|" +
+                        "RPG Maker MV/MZ/XP/VX/Ace (*.rpgsave;*.rmmzsave;*.rvdata2;*.rvdata;*.rxdata)|*.rpgsave;*.rmmzsave;*.rvdata2;*.rvdata;*.rxdata|" +
+                        "NaniNovel / JSON / XML / INI (*.nson;*.json;*.xml;*.ini;*.cfg;*.dat)|*.nson;*.json;*.xml;*.ini;*.cfg;*.dat";
                     if (!string.IsNullOrEmpty(initialDir))
                     {
                         string exp = Environment.ExpandEnvironmentVariables(initialDir);
@@ -642,7 +724,7 @@ namespace AetherSave.Server
             {
                 using (FolderBrowserDialog fbd = new FolderBrowserDialog())
                 {
-                    fbd.Description = "Select Game Save Folder for Time-Machine Protection (F5 Quick Save / F9 Rewind)";
+                    fbd.Description = "Pilih Folder Save / Instalasi Game";
                     if (fbd.ShowDialog() == DialogResult.OK)
                         selected = fbd.SelectedPath;
                 }

@@ -1,0 +1,40 @@
+{
+  "id": "undertale",
+  "title": "UNDERTALE & DELTARUNE",
+  "developer": "Toby Fox",
+  "engine": "GameMaker (INI & Save Config)",
+  "modeBadge": "SAVE EDITOR + TIME MACHINE",
+  "accentColor": "#F43F5E",
+  "processNames": "UNDERTALE,DELTARUNE",
+  "savePaths": [
+    "%LOCALAPPDATA%\\UNDERTALE",
+    "%LOCALAPPDATA%\\DELTARUNE"
+  ],
+  "filePattern": "*.ini;*.json",
+  "saveFormat": "ini",
+  "es3Password": "",
+  "notes": "Edits GameMaker INI/JSON save states and protects Pacifist/Genocide route checkpoints via F5/F9 Time-Machine.",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "ut_hp",
+      "label": "Determination God Mode (99 HP)",
+      "description": "Scan current HP (Double/Int32 — GameMaker stores numbers as Double!) -> Freeze 99",
+      "category": "Survival",
+      "hotkey": "F1",
+      "valueType": "double",
+      "defaultValue": "99",
+      "hint": "Select Double (GameMaker)"
+    },
+    {
+      "id": "ut_gold",
+      "label": "Max Gold (99,999G)",
+      "description": "Scan Gold as Double -> buy item -> Next Scan -> Set 99999",
+      "category": "Economy",
+      "hotkey": "F2",
+      "valueType": "double",
+      "defaultValue": "99999",
+      "hint": "Select Double (GameMaker)"
+    }
+  ]
+}

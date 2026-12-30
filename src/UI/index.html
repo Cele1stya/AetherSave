@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AetherSave</title>
+  <title>AetherSave Studio v1.3</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <div class="app-layout">
-    <!-- SIDEBAR SIMPEL (3 MENU UTAMA) -->
+    <!-- SIDEBAR SIMPEL (4 MENU UTAMA) -->
     <aside class="sidebar">
       <div class="brand">
         <img src="/logo.svg" alt="AetherSave" class="brand-icon" />
         <div>
-          <div class="brand-name">AetherSave</div>
-          <div class="brand-tag">Save Editor &amp; Trainer</div>
+          <div class="brand-name">AetherSave <span class="ver-pill">v1.3</span></div>
+          <div class="brand-tag">Save Studio &amp; Pro Trainer</div>
         </div>
       </div>
 
@@ -31,7 +31,7 @@
         </button>
         <button class="menu-item" data-main="trainer">
           <span class="menu-ico">&#9889;</span>
-          <span>Live Trainer</span>
+          <span>Live Trainer &amp; HUD</span>
           <span id="navCheatCount" class="badge hidden">0</span>
         </button>
         <button class="menu-item" data-main="backup">
@@ -43,10 +43,11 @@
       <div class="sidebar-spacer"></div>
 
       <div class="shortcut-box">
-        <div class="shortcut-title">TOMBOL DALAM GAME</div>
-        <div class="shortcut-line"><span>Aktifkan Cheat</span> <kbd>F1</kbd>–<kbd>F4</kbd></div>
-        <div class="shortcut-line"><span>Simpan Cepat</span> <kbd>F5</kbd></div>
-        <div class="shortcut-line"><span>Kembalikan Save</span> <kbd>F9</kbd></div>
+        <div class="shortcut-title">HOTKEY DALAM GAME</div>
+        <div class="shortcut-line"><span>Aktifkan Cheat</span> <span><kbd>F1</kbd>–<kbd>F8</kbd></span></div>
+        <div class="shortcut-line"><span>Simpan / Rewind</span> <span><kbd>F5</kbd> / <kbd>F9</kbd></span></div>
+        <div class="shortcut-line"><span>Overlay HUD</span> <kbd>F10</kbd></div>
+        <div class="shortcut-line"><span>Bullet-Time / Pause</span> <kbd>F11</kbd></div>
         <div id="hotkeyStatus" class="hotkey-status">Siap digunakan</div>
       </div>
 
@@ -57,17 +58,16 @@
     <main class="content">
 
       <!-- =========================================================
-           MENU 1: SAVE EDITOR (PER SUB-MENU, TIDAK NUMPUK!)
+           MENU 1: SAVE EDITOR (MULTI-ENGINE + ATOMIC DIFF PREVIEW)
            ========================================================= -->
       <section id="main-save" class="main-page active">
         <div class="page-head">
           <div>
-            <h1>Save Editor</h1>
-            <p class="page-desc">Pilih file save dari hasil scan otomatis di PC kamu, atau tarik file save secara manual.</p>
+            <h1>Universal Save Editor</h1>
+            <p class="page-desc">Otomatis mendeteksi Unity (<code>.es3</code>), Unreal 4/5 (<code>.sav</code> / <code>PlZ</code>), Ren'Py (<code>.save</code>), RPG Maker MV/MZ/XP/VX/Ace, Godot (<code>store_var</code> / <code>.tres</code>), NaniNovel, XML &amp; INI.</p>
           </div>
         </div>
 
-        <!-- Sub-Menu Tabs -->
         <div class="subtabs">
           <button class="subtab active" data-saveview="scan">1. Hasil Scan PC</button>
           <button class="subtab" data-saveview="manual">2. Drag / Pilih File Manual</button>
@@ -88,20 +88,20 @@
           <div id="dropArea" class="drop-area">
             <div class="drop-icon">&#128229;</div>
             <h3>Tarik &amp; Lepas File Save ke Sini</h3>
-            <p>Mendukung Unity (<code>.es3</code>), Unreal Engine (<code>.sav</code>), RPG Maker (<code>.rpgsave</code> / <code>.rmmzsave</code>), JSON, XML, dan INI.</p>
+            <p>Mendukung <code>.es3</code> (AES/GZip), <code>.sav</code> (Unreal GVAS &amp; Compressed PlZ), <code>.save</code> (Ren'Py &amp; Godot Binary), <code>.rpgsave</code> / <code>.rmmzsave</code> / <code>.rvdata2</code> / <code>.rvdata</code> / <code>.rxdata</code>, <code>.nson</code>, <code>.tres</code>, JSON, XML, dan INI.</p>
             <button id="btnPickFileManual" class="btn btn-primary" style="margin-top: 14px;">Pilih File dari Komputer...</button>
           </div>
 
           <details class="advanced-box">
-            <summary>Opsi Tambahan (Khusus game Unity ber-password khusus)</summary>
+            <summary>Opsi Tambahan (Khusus game Unity Easy Save 3 ber-password kustom)</summary>
             <div class="advanced-body">
               <input type="text" id="inputCustomPass" class="input" placeholder="Kosongkan untuk R.E.P.O. (sudah otomatis)" />
-              <button id="btnAutoCrackKey" class="btn btn-secondary">Cari Password dari Folder Game</button>
+              <button id="btnAutoCrackKey" class="btn btn-secondary">Ekstrak Password dari Folder Game</button>
             </div>
           </details>
         </div>
 
-        <!-- SUB-VIEW 1C: EDIT ISI SAVE (MUNCUL BERSIH SENDIRIAN SAAT FILE DIPILIH) -->
+        <!-- SUB-VIEW 1C: EDIT ISI SAVE -->
         <div id="saveview-edit" class="subview">
           <div class="active-file-bar">
             <button id="btnBackToScan" class="btn btn-secondary">&larr; Ganti File</button>
@@ -112,7 +112,10 @@
               </div>
               <div id="lblActiveFilePath" class="path-text">-</div>
             </div>
-            <button id="btnSaveFile" class="btn btn-success">&#128190; Simpan Perubahan</button>
+            <div class="row-gap">
+              <button id="btnDiscardEdits" class="btn btn-secondary hidden">Reset</button>
+              <button id="btnSaveFile" class="btn btn-success">&#128190; Review &amp; Simpan</button>
+            </div>
           </div>
 
           <div class="toolbar-row">
@@ -123,7 +126,7 @@
               </div>
               <button id="btnBatchUnlockSave" class="btn btn-secondary" title="Otomatis centang semua variabel CG, Galeri, Memory, Unlock, dan Switch di file ini">&#128275; Buka Semua Flag Galeri/CG</button>
             </div>
-            <input type="text" id="inputSearchField" class="input search-input" placeholder="Cari nama stat (contoh: money, health, cg)..." />
+            <input type="text" id="inputSearchField" class="input search-input" placeholder="Cari nama stat (contoh: money, gold, hp, affection)..." />
           </div>
 
           <div id="fieldsEditorContainer" class="fields-list"></div>
@@ -131,7 +134,7 @@
       </section>
 
       <!-- =========================================================
-           MENU BARU: BUKA GALERI, CG & MEMORY (VISUAL NOVEL / RPG)
+           MENU 2: BUKA GALERI, CG & MEMORY (VISUAL NOVEL / RPG)
            ========================================================= -->
       <section id="main-gallery" class="main-page">
         <div class="page-head">
@@ -141,7 +144,6 @@
           </div>
         </div>
 
-        <!-- KOTAK 1: PILIH FOLDER INSTALASI GAME (OTOMATIS DETEKSI REN'PY / RPG MAKER / TYRANOSCRIPT) -->
         <div class="panel-card" style="margin-bottom: 18px;">
           <h3>1. Buka Galeri dari Folder Game (Ren'Py, RPG Maker MV/MZ, TyranoScript)</h3>
           <p class="panel-sub">Pilih folder utama tempat file <code>.exe</code> game tersebut berada. AetherSave akan mendeteksi jenis gamenya dan membuka file Galeri Global secara otomatis (dengan backup aman).</p>
@@ -168,7 +170,6 @@
           </div>
         </div>
 
-        <!-- KOTAK 2: GAME UNITY DI WINDOWS REGISTRY (PLAYERPREFS) -->
         <div class="panel-card">
           <div class="row-between" style="margin-bottom: 8px;">
             <div>
@@ -185,20 +186,20 @@
       </section>
 
       <!-- =========================================================
-           MENU 2: LIVE TRAINER (PILIH GAME DULU -> BARU CHEAT!)
+           MENU 3: LIVE TRAINER & IN-GAME HUD (BEYOND WEMOD / WAND!)
            ========================================================= -->
       <section id="main-trainer" class="main-page">
-        <!-- STEP 1: PILIH GAME YANG SEDANG JALAN -->
         <div id="trainer-step-pick">
           <div class="page-head">
             <div>
               <h1>Pilih Game yang Sedang Jalan</h1>
-              <p class="page-desc">Buka game offline kamu dulu, lalu pilih gamenya di bawah ini untuk mulai mengunci uang/darah.</p>
+              <p class="page-desc">100% Offline, Tanpa Akun, lengkap dengan <b>In-Game Mini HUD (<kbd>F10</kbd>)</b>, <b>Tactical Bullet-Time (<kbd>F11</kbd>)</b>, dan <b>Saved Mods Gratis</b>.</p>
             </div>
             <div class="row-gap">
+              <button id="btnToggleHudTop" class="btn btn-secondary">&#128421; HUD Overlay (F10)</button>
               <label class="check-inline">
                 <input type="checkbox" id="chkAllProcesses" />
-                <span>Tampilkan semua proses</span>
+                <span>Semua proses</span>
               </label>
               <button id="btnRefreshGames" class="btn btn-secondary">&#8635; Segarkan</button>
             </div>
@@ -207,7 +208,6 @@
           <div id="runningGamesGrid" class="games-pick-grid"></div>
         </div>
 
-        <!-- STEP 2: PANEL TRAINER UNTUK GAME TERPILIH -->
         <div id="trainer-step-studio" class="hidden">
           <div class="active-file-bar">
             <button id="btnChangeGame" class="btn btn-secondary">&larr; Pilih Game Lain</button>
@@ -218,9 +218,27 @@
               </div>
               <div id="lblAttachedPid" class="path-text">PID -</div>
             </div>
+            <div class="row-gap">
+              <button id="btnToggleHudStudio" class="btn btn-secondary">&#128421; Tampilkan HUD (F10)</button>
+              <button id="btnSaveCheatPreset" class="btn btn-secondary" title="Simpan daftar cheat game ini secara gratis">&#128190; Simpan Preset</button>
+              <button id="btnLoadCheatPreset" class="btn btn-secondary" title="Muat daftar cheat tersimpan untuk game ini">&#128194; Muat Preset</button>
+            </div>
           </div>
 
-          <!-- Preset Cepat (Jika Game Dikenali seperti R.E.P.O. / AoT2) -->
+          <!-- TACTICAL BULLET-TIME & INSTANT PAUSE BAR (F11) -->
+          <div class="tactical-bar">
+            <div>
+              <div class="tactical-title">&#9201; Tactical Bullet-Time &amp; Instant Pause (<kbd>F11</kbd>)</div>
+              <div class="tactical-sub">Perlambat gerak bos/musuh tanpa injeksi DLL, atau bekukan cutscene/pertarungan kapan saja!</div>
+            </div>
+            <div class="speed-group">
+              <button class="speed-btn active" data-speed="1">1.0x Normal</button>
+              <button class="speed-btn" data-speed="0.5">0.5x Slow-Mo</button>
+              <button class="speed-btn" data-speed="0.25">0.25x Bullet-Time</button>
+              <button class="speed-btn" data-speed="0">Pause (0x)</button>
+            </div>
+          </div>
+
           <div id="presetGuideBar" class="preset-bar hidden">
             <div class="preset-bar-title">Template Cepat Game Ini (Klik untuk isi otomatis):</div>
             <div id="presetPills" class="filter-pills"></div>
@@ -230,36 +248,41 @@
             <!-- KIRI: CHEAT AKTIF -->
             <div class="panel-card">
               <h3>Daftar Cheat Aktif (<kbd>F1</kbd>–<kbd>F8</kbd>)</h3>
-              <p class="panel-sub">Tekan tombol F1–F8 langsung di dalam game untuk menyalakan/mematikan kunci nilai.</p>
+              <p class="panel-sub">Tekan tombol F1–F8 langsung di dalam game (terlihat live di Overlay HUD <kbd>F10</kbd>).</p>
               <div id="cheatCardsList" class="cheat-list"></div>
             </div>
 
-            <!-- KANAN: CARI ANGKA DI GAME -->
+            <!-- KANAN: CARI ANGKA ATAU BAR TANPA ANGKA -->
             <div class="panel-card">
               <div class="row-between">
-                <h3>Cari Angka Baru di Game</h3>
+                <h3>Memory &amp; Health-Bar Scanner</h3>
                 <span id="lblScanCount" class="tag">Belum scan</span>
               </div>
-              <p class="panel-sub">Contoh: Ketik jumlah uangmu sekarang &rarr; klik <b>Cari Pertama</b> &rarr; belanjakan sedikit di game &rarr; ketik angka barunya &rarr; klik <b>Saring Angka</b>.</p>
+              <p class="panel-sub">Bisa cari angka persis (Uang/Item) <b>ATAU</b> cari Bar HP/Stamina yang tidak ada angkanya!</p>
 
               <div class="form-stack">
                 <div class="row-gap">
                   <select id="selScanType" class="input">
-                    <option value="int32">Angka Bulat (Uang, HP, Item, Poin)</option>
-                    <option value="float">Angka Desimal (Stamina, Gas ODM, Pedang)</option>
-                    <option value="double">Desimal Besar (Double)</option>
+                    <option value="int32">Int32 — Angka Bulat (Uang, HP, Item, Poin)</option>
+                    <option value="float">Float — Desimal / Bar HP &amp; Stamina (Unity/UE)</option>
+                    <option value="double">Double — Desimal Besar (GameMaker / Web)</option>
+                    <option value="int16">Int16 — Angka 2-Byte Klasik / Retro</option>
+                    <option value="int64">Int64 — Angka 64-Bit Besar</option>
                   </select>
                   <select id="selScanMode" class="input">
                     <option value="exact">Angka Persis</option>
-                    <option value="decreased">Berkurang</option>
-                    <option value="increased">Bertambah</option>
+                    <option value="bar">Bar HP / Stamina Tanpa Angka (0.05..2500)</option>
+                    <option value="decreased">Berkurang (Setelah Kena Hit / Belanja)</option>
+                    <option value="increased">Bertambah (Setelah Heal / Dapat Uang)</option>
+                    <option value="changed">Berubah (Naik atau Turun)</option>
+                    <option value="unchanged">Tetap Sama</option>
                   </select>
                 </div>
 
                 <div class="row-gap">
-                  <input type="text" id="inpScanVal" class="input" placeholder="Ketik angkanya di sini (misal: 1250)" />
+                  <input type="text" id="inpScanVal" class="input" placeholder="Ketik angka (misal: 1250 atau rentang 1..500)" />
                   <button id="btnScanFirst" class="btn btn-primary">1. Cari Pertama</button>
-                  <button id="btnScanNext" class="btn btn-secondary">2. Saring Angka</button>
+                  <button id="btnScanNext" class="btn btn-secondary">2. Saring</button>
                 </div>
 
                 <div class="row-gap lock-config">
@@ -286,7 +309,7 @@
       </section>
 
       <!-- =========================================================
-           MENU 3: BACKUP & TIME-MACHINE (F5 / F9)
+           MENU 4: BACKUP & TIME-MACHINE (F5 / F9)
            ========================================================= -->
       <section id="main-backup" class="main-page">
         <div class="page-head">
@@ -323,6 +346,23 @@
       </section>
 
     </main>
+  </div>
+
+  <!-- MODAL PREVIEW PERUBAHAN (ATOMIC DIFF & RANGE GUARD) -->
+  <div id="diffModalOverlay" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>Review Perubahan Sebelum Simpan</h3>
+          <p class="panel-sub" style="margin-bottom:0;">Hapus centang pada stat yang batal diubah. AetherSave otomatis mem-backup file asli &amp; memverifikasi ulang hasil simpanan (Anti-Corrupt).</p>
+        </div>
+      </div>
+      <div id="diffListContainer" class="diff-list"></div>
+      <div class="modal-footer">
+        <button id="btnCancelDiff" class="btn btn-secondary">Kembali Edit</button>
+        <button id="btnConfirmDiffSave" class="btn btn-success">&#128190; Konfirmasi &amp; Simpan Aman</button>
+      </div>
+    </div>
   </div>
 
   <div id="toastArea" class="toast-area"></div>

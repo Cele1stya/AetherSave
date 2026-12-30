@@ -1,0 +1,18 @@
+{
+  "id": "renpy-rpgmaker-classic",
+  "title": "Ren'Py (.save) & RPG Maker XP/VX/Ace (.rxdata/.rvdata2)",
+  "developer": "Visual Novel & Classic JRPG Adapter",
+  "engine": "Ren'Py Pickle + Ruby Marshal 4.8",
+  "modeBadge": "SAVE VARIABLES + 100% CG GALLERY UNLOCKER",
+  "accentColor": "#EC4899",
+  "processNames": "Game,RGSSPlayer",
+  "savePaths": [
+    "%APPDATA%\\RenPy"
+  ],
+  "filePattern": "*.save;*.rvdata2;*.rvdata;*.rxdata",
+  "saveFormat": "auto",
+  "es3Password": "",
+  "notes": "Directly edits Ren'Py story/affection/money variables inside .save ZIP Pickles AND RPG Maker XP/VX/VX Ace Ruby Marshal 4.8 saves, plus 1-Click CG Gallery Unlocker.",
+  "binaryFields": [],
+  "trainerPresets": []
+}

@@ -11,6 +11,8 @@
     processes: [],
     attachedProc: null,
     activeCheats: [],
+    tacticalSpeed: 1.0,
+    overlayVisible: false,
     lastHotkey: ""
   };
 
@@ -29,7 +31,7 @@
     el.className = "toast" + (isErr ? " err" : "");
     el.textContent = msg;
     area.appendChild(el);
-    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 3200);
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 3400);
   }
 
   // =========================================================================
@@ -72,7 +74,7 @@
   }
 
   // =========================================================================
-  // MENU 1: SAVE EDITOR — HASIL SCAN RAPI PER GAME & PATH JELAS
+  // MENU 1: SAVE EDITOR — AUTO-DISCOVERY + DIFF PREVIEW + ATOMIC SAVE
   // =========================================================================
   function scanLocalSaves() {
     api("/api/discover").then(function (res) {
@@ -92,7 +94,7 @@
       if (games.indexOf(s.gameTitle) < 0) games.push(s.gameTitle);
     });
 
-    if (games.length <= 1) return; // Tidak perlu filter kalau cuma 1 game
+    if (games.length <= 1) return;
 
     var allBtn = document.createElement("button");
     allBtn.className = "pill" + (state.selectedGameFilter === "ALL" ? " active" : "");
@@ -134,7 +136,6 @@
       return;
     }
 
-    // Kelompokkan per Nama Game agar rapi dan tidak membingungkan
     var grouped = {};
     var groupOrder = [];
     list.forEach(function (s) {
@@ -168,6 +169,7 @@
             '<div class="save-item-name">' +
               '<span>' + esc(item.fileName) + '</span>' +
               '<span class="' + badgeClass + '">' + esc(item.kindBadge || "Save Data") + '</span>' +
+              (item.engine ? ('<span class="tag">' + esc(item.engine) + '</span>') : '') +
             '</div>' +
             '<div class="path-text">Lokasi: ' + esc(item.filePath) + '</div>' +
             '<div class="save-item-sub">Diubah: ' + esc(item.lastModified) + ' &bull; Ukuran: ' + fmtBytes(item.sizeBytes) + '</div>' +
@@ -192,10 +194,9 @@
 
   document.getElementById("btnRescanSaves").onclick = function () {
     scanLocalSaves();
-    notify("Scan ulang selesai.");
+    notify("Scan ulang seluruh folder game selesai.");
   };
 
-  // Manual Pick & Drag-Drop
   document.getElementById("btnPickFileManual").onclick = function () {
     api("/api/save/browse", { initialDir: "" }).then(function (res) {
       if (res.ok && res.filePath) openSaveFile(res.filePath, "");
@@ -233,19 +234,47 @@
     });
   }
 
+  function updateEditToolbarCount() {
+    var count = Object.keys(state.edits).length;
+    var btnSave = document.getElementById("btnSaveFile");
+    var btnReset = document.getElementById("btnDiscardEdits");
+    btnSave.innerHTML = count > 0
+      ? ("&#128190; Review &amp; Simpan (" + count + ")")
+      : "&#128190; Review &amp; Simpan";
+    btnReset.classList.toggle("hidden", count === 0);
+  }
+
+  function setFieldEdit(field, newVal, rowEl) {
+    if (String(newVal) === String(field.value)) {
+      delete state.edits[field.id];
+      if (rowEl) rowEl.classList.remove("edited");
+    } else {
+      state.edits[field.id] = String(newVal);
+      if (rowEl) rowEl.classList.add("edited");
+    }
+    updateEditToolbarCount();
+  }
+
   function showLoadedSave(doc) {
     state.currentDoc = doc;
     state.edits = {};
-    var editTab = document.getElementById("tabEditSaveBtn");
-    editTab.disabled = false;
+    document.getElementById("tabEditSaveBtn").disabled = false;
 
     document.getElementById("lblActiveFileName").textContent = doc.fileName;
     document.getElementById("lblActiveFormat").textContent = doc.formatBadge;
     document.getElementById("lblActiveFilePath").textContent = doc.filePath;
 
+    updateEditToolbarCount();
     renderFieldsList();
     openSaveSubView("edit");
   }
+
+  document.getElementById("btnDiscardEdits").onclick = function () {
+    state.edits = {};
+    updateEditToolbarCount();
+    renderFieldsList();
+    notify("Semua perubahan yang belum disimpan telah di-reset.");
+  };
 
   document.getElementById("btnBackToScan").onclick = function () {
     openSaveSubView("scan");
@@ -278,11 +307,10 @@
       return (f.label + " " + f.path + " " + f.category).toLowerCase().indexOf(q) >= 0;
     });
 
-    // Kalau file seperti MetaSave hanya berisi setting/warna (tidak ada uang/HP), otomatis tampilkan isinya dengan penjelasan ramah
     if (filtered.length === 0 && state.editMode === "smart" && !q) {
       var info = document.createElement("div");
       info.className = "preset-bar";
-      info.innerHTML = "File ini tidak memiliki stat Uang/HP/Level (kemungkinan file Pengaturan/Kosmetik). Menampilkan seluruh isi data file:";
+      info.innerHTML = "Menampilkan seluruh isi data file (gunakan kotak pencarian di atas untuk memfilter nama variabel):";
       box.appendChild(info);
       filtered = all;
     }
@@ -310,8 +338,7 @@
         sel.innerHTML = '<option value="true">Aktif (True)</option><option value="false">Mati (False)</option>';
         sel.value = val === "true" ? "true" : "false";
         sel.onchange = function () {
-          state.edits[f.id] = sel.value;
-          row.classList.add("edited");
+          setFieldEdit(f, sel.value, row);
         };
         ctrl.appendChild(sel);
       } else {
@@ -320,8 +347,7 @@
         inp.className = "input";
         inp.value = val;
         inp.oninput = function () {
-          state.edits[f.id] = inp.value;
-          row.classList.add("edited");
+          setFieldEdit(f, inp.value, row);
         };
         ctrl.appendChild(inp);
 
@@ -333,8 +359,7 @@
             var cur = parseFloat(inp.value) || 0;
             var next = f.valueType === "int" ? Math.round(cur + (f.quickAdd || 1000)) : (cur + (f.quickAdd || 100));
             inp.value = String(next);
-            state.edits[f.id] = inp.value;
-            row.classList.add("edited");
+            setFieldEdit(f, inp.value, row);
           };
           ctrl.appendChild(btnPlus);
 
@@ -343,8 +368,7 @@
           btnMax.textContent = "MAX";
           btnMax.onclick = function () {
             inp.value = String(f.suggestedMax || 999999);
-            state.edits[f.id] = inp.value;
-            row.classList.add("edited");
+            setFieldEdit(f, inp.value, row);
           };
           ctrl.appendChild(btnMax);
         }
@@ -353,21 +377,95 @@
     });
   }
 
+  // PRE-SAVE DIFF PREVIEW MODAL (universalsaveeditor.com-style Selective Diff + Overflow Guard)
+  function evaluateRangeWarning(doc, field, newValStr) {
+    if (field.valueType === "int") {
+      var n = Number(newValStr);
+      if (isNaN(n)) return "Nilai bukan angka bulat yang valid!";
+      if (doc.formatId === "rpgmaker-marshal" && (n > 1073741823 || n < -1073741824))
+        return "Melebihi batas Fixnum Ruby RGSS (otomatis dibatasi ke 1,073,741,823 agar tidak korup)";
+      if (n > 2147483647 || n < -2147483648)
+        return "Melebihi batas Int32 standar (2,147,483,647) — sebagian game bisa overflow menjadi minus";
+    }
+    return "";
+  }
+
   document.getElementById("btnSaveFile").onclick = function () {
     if (!state.currentDoc) return;
-    if (Object.keys(state.edits).length === 0) {
-      notify("Belum ada angka yang diubah.");
+    var editKeys = Object.keys(state.edits);
+    if (editKeys.length === 0) {
+      notify("Belum ada stat yang diubah.");
       return;
     }
+
+    var fieldMap = {};
+    (state.currentDoc.fields || []).forEach(function (f) { fieldMap[f.id] = f; });
+
+    var listBox = document.getElementById("diffListContainer");
+    listBox.innerHTML = "";
+
+    editKeys.forEach(function (fid) {
+      var f = fieldMap[fid];
+      if (!f) return;
+      var newVal = state.edits[fid];
+      var warn = evaluateRangeWarning(state.currentDoc, f, newVal);
+
+      var row = document.createElement("div");
+      row.className = "diff-row" + (warn ? " warn" : "");
+      row.innerHTML =
+        '<label class="diff-left" style="cursor:pointer;">' +
+          '<input type="checkbox" class="diff-chk" data-fid="' + escAttr(fid) + '" checked style="margin-top:3px;" />' +
+          '<div style="min-width:0;">' +
+            '<div class="field-title">' + esc(f.label) + '</div>' +
+            '<div class="field-sub">' + esc(f.path) + '</div>' +
+            (warn ? ('<div class="warn-tag">&#9888; ' + esc(warn) + '</div>') : '') +
+          '</div>' +
+        '</label>' +
+        '<div class="diff-vals">' +
+          '<span class="val-old">' + esc(f.value) + '</span>' +
+          '<span>&rarr;</span>' +
+          '<span class="val-new">' + esc(newVal) + '</span>' +
+        '</div>';
+      listBox.appendChild(row);
+    });
+
+    document.getElementById("diffModalOverlay").classList.remove("hidden");
+  };
+
+  document.getElementById("btnCancelDiff").onclick = function () {
+    document.getElementById("diffModalOverlay").classList.add("hidden");
+  };
+
+  document.getElementById("btnConfirmDiffSave").onclick = function () {
+    if (!state.currentDoc) return;
+    var chks = document.querySelectorAll(".diff-chk");
+    var selectedUpdates = {};
+    var count = 0;
+    for (var i = 0; i < chks.length; i++) {
+      var fid = chks[i].getAttribute("data-fid");
+      if (chks[i].checked && state.edits.hasOwnProperty(fid)) {
+        selectedUpdates[fid] = state.edits[fid];
+        count++;
+      }
+    }
+
+    if (count === 0) {
+      document.getElementById("diffModalOverlay").classList.add("hidden");
+      notify("Tidak ada perubahan yang dicentang.");
+      return;
+    }
+
     api("/api/save/apply", {
       documentId: state.currentDoc.documentId,
-      updates: state.edits
+      updates: selectedUpdates
     }).then(function (res) {
+      document.getElementById("diffModalOverlay").classList.add("hidden");
       if (!res.ok) { notify("Gagal menyimpan: " + res.error, true); return; }
       state.currentDoc = res.document;
       state.edits = {};
+      updateEditToolbarCount();
       renderFieldsList();
-      notify("Berhasil disimpan! File asli otomatis di-backup.");
+      notify("Berhasil disimpan & terverifikasi! Backup asli aman di Time-Machine.");
     });
   };
 
@@ -390,7 +488,6 @@
     });
   };
 
-  // Batch Unlock Flag Galeri/CG langsung di Save Editor
   document.getElementById("btnBatchUnlockSave").onclick = function () {
     if (!state.currentDoc) return;
     api("/api/save/batch-unlock-gallery", { documentId: state.currentDoc.documentId }).then(function (res) {
@@ -407,13 +504,14 @@
       state.editMode = "all";
       document.getElementById("btnModeAll").classList.add("active");
       document.getElementById("btnModeSmart").classList.remove("active");
+      updateEditToolbarCount();
       renderFieldsList();
-      notify(count + " flag Galeri/CG/Switch dicentang! Klik 'Simpan Perubahan' untuk menyimpan.");
+      notify(count + " flag Galeri/CG/Switch dicentang! Klik 'Review & Simpan' untuk menerapkan.");
     });
   };
 
   // =========================================================================
-  // MENU BUKA GALERI & CG (REN'PY, RPG MAKER, TYRANOSCRIPT, UNITY REGISTRY)
+  // MENU 2: BUKA GALERI & CG (REN'PY, RPG MAKER, TYRANOSCRIPT, UNITY REGISTRY)
   // =========================================================================
   var currentInspectedFolder = "";
 
@@ -504,8 +602,76 @@
   };
 
   // =========================================================================
-  // MENU 2: LIVE TRAINER — PILIH GAME DULU -> PANEL CHEAT BERSIH
+  // MENU 3: LIVE TRAINER, IN-GAME HUD (F10), BULLET-TIME (F11) & SAVED MODS
   // =========================================================================
+  function syncHudAndSpeedUi() {
+    var topBtn = document.getElementById("btnToggleHudTop");
+    var studioBtn = document.getElementById("btnToggleHudStudio");
+    topBtn.classList.toggle("btn-hud-on", state.overlayVisible);
+    studioBtn.classList.toggle("btn-hud-on", state.overlayVisible);
+    studioBtn.innerHTML = state.overlayVisible ? "&#128421; HUD Aktif (F10)" : "&#128421; Tampilkan HUD (F10)";
+
+    var sBtns = document.querySelectorAll(".speed-btn");
+    for (var i = 0; i < sBtns.length; i++) {
+      var sp = parseFloat(sBtns[i].getAttribute("data-speed"));
+      sBtns[i].classList.toggle("active", Math.abs(sp - state.tacticalSpeed) < 0.05);
+    }
+  }
+
+  function toggleOverlayHud() {
+    api("/api/trainer/overlay", {}).then(function (res) {
+      if (!res.ok) return;
+      state.overlayVisible = !!res.overlayVisible;
+      syncHudAndSpeedUi();
+      notify(state.overlayVisible
+        ? "In-Game Mini HUD tampil di pojok kanan atas layar! (Tekan F10 kapan saja)"
+        : "In-Game Mini HUD disembunyikan.");
+    });
+  }
+
+  document.getElementById("btnToggleHudTop").onclick = toggleOverlayHud;
+  document.getElementById("btnToggleHudStudio").onclick = toggleOverlayHud;
+
+  var speedBtns = document.querySelectorAll(".speed-btn");
+  for (var sb = 0; sb < speedBtns.length; sb++) {
+    speedBtns[sb].onclick = function () {
+      if (!state.attachedProc) return;
+      var targetSpeed = parseFloat(this.getAttribute("data-speed"));
+      api("/api/trainer/speed", { pid: state.attachedProc.pid, speed: targetSpeed }).then(function (res) {
+        if (!res.ok) { notify(res.error, true); return; }
+        state.tacticalSpeed = res.tacticalSpeed;
+        syncHudAndSpeedUi();
+        notify(targetSpeed === 1
+          ? "Kecepatan game kembali Normal (1.0x)."
+          : (targetSpeed === 0 ? "Game dibekukan (Tactical Pause)! Tekan F11 untuk lanjut." : ("Tactical Bullet-Time " + targetSpeed + "x aktif! (Tekan F11 on/off)")));
+      });
+    };
+  }
+
+  document.getElementById("btnSaveCheatPreset").onclick = function () {
+    if (!state.attachedProc) return;
+    api("/api/trainer/preset-save", { processName: state.attachedProc.name }).then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      notify(res.savedCount > 0
+        ? ("Tersimpan " + res.savedCount + " cheat untuk " + state.attachedProc.name + ".exe (100% Gratis!)")
+        : "Belum ada cheat aktif di game ini untuk disimpan.");
+    });
+  };
+
+  document.getElementById("btnLoadCheatPreset").onclick = function () {
+    if (!state.attachedProc) return;
+    api("/api/trainer/preset-load", { pid: state.attachedProc.pid, processName: state.attachedProc.name }).then(function (res) {
+      if (!res.ok) { notify(res.error, true); return; }
+      if (!res.loadedCount) {
+        notify("Belum ada preset tersimpan untuk " + state.attachedProc.name + ".exe.");
+        return;
+      }
+      state.activeCheats = res.activeCheats || [];
+      renderCheatCards();
+      notify(res.loadedCount + " cheat dimuat (status OFF demi keamanan alamat RAM — klik ON atau tekan F1–F8).");
+    });
+  };
+
   function loadRunningGames() {
     var showAll = document.getElementById("chkAllProcesses").checked;
     api("/api/trainer/processes", { showAll: showAll }).then(function (res) {
@@ -549,7 +715,6 @@
     document.getElementById("lblAttachedGame").textContent = proc.windowTitle ? (proc.windowTitle + " (" + proc.name + ".exe)") : (proc.name + ".exe");
     document.getElementById("lblAttachedPid").textContent = "Process ID: " + proc.pid + " • RAM " + proc.memoryMb + " MB";
 
-    // Cek apakah cocok dengan profil game (misal R.E.P.O. / AoT2)
     var matchedProf = null;
     for (var i = 0; i < state.profiles.length; i++) {
       if (state.profiles[i].id === proc.matchedProfileId) { matchedProf = state.profiles[i]; break; }
@@ -576,10 +741,14 @@
       pBar.classList.add("hidden");
     }
 
+    syncHudAndSpeedUi();
     renderCheatCards();
   }
 
   document.getElementById("btnChangeGame").onclick = function () {
+    if (state.attachedProc && state.tacticalSpeed < 0.99) {
+      api("/api/trainer/speed", { pid: state.attachedProc.pid, speed: 1.0 });
+    }
     state.attachedProc = null;
     document.getElementById("trainer-step-studio").classList.add("hidden");
     document.getElementById("trainer-step-pick").classList.remove("hidden");
@@ -588,21 +757,49 @@
   document.getElementById("btnRefreshGames").onclick = loadRunningGames;
   document.getElementById("chkAllProcesses").onchange = loadRunningGames;
 
+  document.getElementById("selScanMode").onchange = function () {
+    var mode = this.value;
+    var inp = document.getElementById("inpScanVal");
+    if (mode === "bar") {
+      inp.placeholder = "Kosongkan untuk otomatis scan bar (0.05 .. 2500), atau isi misal 1..500";
+    } else if (mode === "exact") {
+      inp.placeholder = "Ketik angkanya di sini (misal: 1250)";
+    } else {
+      inp.placeholder = "Tidak perlu isi angka untuk mode ini — langsung klik 2. Saring";
+    }
+  };
+
   document.getElementById("btnScanFirst").onclick = function () {
     if (!state.attachedProc) return;
+    var mode = document.getElementById("selScanMode").value;
     var val = document.getElementById("inpScanVal").value.trim();
     var vType = document.getElementById("selScanType").value;
-    if (!val) { notify("Ketik dulu angka yang mau dicari.", true); return; }
+
+    var firstMode = (mode === "bar" || val.indexOf("..") >= 0) ? "bar" : "exact";
+    if (firstMode === "exact" && !val) {
+      notify("Ketik angka yang mau dicari, atau pilih mode 'Bar HP / Stamina Tanpa Angka'!", true);
+      return;
+    }
     notify("Memindai memori game...");
-    api("/api/trainer/scan-first", { pid: state.attachedProc.pid, valueType: vType, value: val }).then(function (res) {
+    api("/api/trainer/scan-first", {
+      pid: state.attachedProc.pid,
+      valueType: vType,
+      value: val,
+      mode: firstMode
+    }).then(function (res) {
       if (!res.ok) { notify(res.error, true); return; }
       renderHits(res.hits || [], res.totalHits || 0);
+      if (firstMode === "bar") {
+        document.getElementById("selScanMode").value = "decreased";
+        notify("Scan awal Bar selesai (" + (res.totalHits || 0) + " kandidat)! Sekarang kurangi darah/stamina di game lalu klik '2. Saring'.");
+      }
     });
   };
 
   document.getElementById("btnScanNext").onclick = function () {
     if (!state.attachedProc) return;
     var mode = document.getElementById("selScanMode").value;
+    if (mode === "bar") mode = "decreased";
     var val = document.getElementById("inpScanVal").value.trim();
     api("/api/trainer/scan-next", { mode: mode, value: val }).then(function (res) {
       if (!res.ok) { notify(res.error, true); return; }
@@ -622,9 +819,26 @@
       var row = document.createElement("div");
       row.className = "hit-item";
       row.innerHTML =
-        '<div><code style="margin-right:10px;">' + esc(h.addressHex) + '</code> Nilai sekarang: <strong>' + esc(h.currentValue) + '</strong></div>' +
-        '<button class="btn btn-sm btn-success">+ Kunci Jadi Cheat</button>';
-      row.querySelector("button").onclick = function () {
+        '<div><code style="margin-right:10px;">' + esc(h.addressHex) + '</code> Nilai: <strong>' + esc(h.currentValue) + '</strong></div>' +
+        '<div class="row-gap">' +
+          '<button class="btn btn-sm btn-secondary btn-set-once" title="Ubah nilai sekali tanpa dikunci">Set Sekali</button>' +
+          '<button class="btn btn-sm btn-success btn-lock-cheat">+ Kunci (Freeze)</button>' +
+        '</div>';
+
+      row.querySelector(".btn-set-once").onclick = function () {
+        var targetVal = document.getElementById("inpLockVal").value.trim() || "99999";
+        api("/api/trainer/write-once", {
+          pid: state.attachedProc.pid,
+          address: h.addressHex,
+          valueType: h.valueType,
+          targetValue: targetVal
+        }).then(function (r) {
+          if (!r.ok) { notify(r.error, true); return; }
+          notify("Nilai di " + h.addressHex + " diubah menjadi " + targetVal + "!");
+        });
+      };
+
+      row.querySelector(".btn-lock-cheat").onclick = function () {
         var name = document.getElementById("inpCheatName").value.trim() || ("Kunci Nilai (" + h.addressHex + ")");
         var lockVal = document.getElementById("inpLockVal").value.trim() || "99999";
         var hk = document.getElementById("selHotkey").value || "F1";
@@ -655,7 +869,7 @@
     badge.textContent = state.activeCheats.length;
 
     if (state.activeCheats.length === 0) {
-      box.innerHTML = '<div class="empty-note">Belum ada cheat yang dikunci. Cari angkanya di panel kanan lalu klik <b>+ Kunci Jadi Cheat</b>.</div>';
+      box.innerHTML = '<div class="empty-note">Belum ada cheat yang dikunci. Cari angkanya di panel kanan lalu klik <b>+ Kunci (Freeze)</b>.</div>';
       return;
     }
 
@@ -665,7 +879,7 @@
       item.innerHTML =
         '<div>' +
           '<div><kbd>' + esc(c.hotkey || "-") + '</kbd> <strong>' + esc(c.label) + '</strong></div>' +
-          '<div class="path-text" style="margin-top:3px;">' + esc(c.processName) + '.exe &bull; ' + esc(c.addressHex) + '</div>' +
+          '<div class="path-text" style="margin-top:3px;">' + esc(c.processName) + '.exe &bull; ' + esc(c.addressHex) + ' (' + esc(c.valueType) + ')</div>' +
         '</div>' +
         '<div class="row-gap">' +
           '<input type="text" class="input" style="width:92px;text-align:right;" value="' + escAttr(c.targetValue) + '" />' +
@@ -695,7 +909,7 @@
   }
 
   // =========================================================================
-  // MENU 3: BACKUP & TIME-MACHINE
+  // MENU 4: BACKUP & TIME-MACHINE
   // =========================================================================
   function loadSnapshots() {
     api("/api/timemachine/list").then(function (res) {
@@ -717,7 +931,7 @@
         row.className = "save-item-row";
         row.innerHTML =
           '<div class="save-item-main">' +
-            '<div class="save-item-name"><span>' + esc(s.label) + '</span></div>' +
+            '<div class="save-item-name"><span>' + esc(s.label) + '</span> <span class="tag">SHA ' + esc(s.sha256Short || "-") + '</span></div>' +
             '<div class="path-text">Asal: ' + esc(s.sourcePath) + '</div>' +
             '<div class="save-item-sub">' + esc(s.createdAt) + ' &bull; ' + fmtBytes(s.sizeBytes) + '</div>' +
           '</div>' +
@@ -773,6 +987,9 @@
       if (!res.ok) return;
       state.profiles = res.profiles || [];
       state.activeCheats = res.activeCheats || [];
+      state.tacticalSpeed = typeof res.tacticalSpeed === "number" ? res.tacticalSpeed : 1.0;
+      state.overlayVisible = !!res.overlayVisible;
+      syncHudAndSpeedUi();
       renderCheatCards();
       if (res.lastHotkeyEvent && res.lastHotkeyEvent !== state.lastHotkey) {
         state.lastHotkey = res.lastHotkeyEvent;

@@ -1,0 +1,18 @@
+{
+  "id": "godot-universal",
+  "title": "Godot Engine Games (Brotato / Dome Keeper / Indie)",
+  "developer": "Universal Godot 3 & 4 Adapter",
+  "engine": "Godot (Binary store_var, JSON, .tres, .cfg)",
+  "modeBadge": "BINARY STORE_VAR + JSON + .TRES",
+  "accentColor": "#3B82F6",
+  "processNames": "Brotato,DomeKeeper,Buckshot Roulette",
+  "savePaths": [
+    "%APPDATA%\\Godot\\app_userdata"
+  ],
+  "filePattern": "*.save;*.json;*.tres;*.cfg",
+  "saveFormat": "godot-binary",
+  "es3Password": "",
+  "notes": "Native parser & lossless serializer for Godot 3 & 4 FileAccess.store_var binary Variant dictionaries, JSON saves, and .tres/.cfg resources.",
+  "binaryFields": [],
+  "trainerPresets": []
+}

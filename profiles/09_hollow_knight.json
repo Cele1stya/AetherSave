@@ -1,0 +1,39 @@
+{
+  "id": "hollow-knight",
+  "title": "Hollow Knight",
+  "developer": "Team Cherry",
+  "engine": "Unity Engine",
+  "modeBadge": "LIVE TRAINER + STEEL SOUL GUARD",
+  "accentColor": "#A78BFA",
+  "processNames": "hollow_knight",
+  "savePaths": [
+    "%USERPROFILE%\\AppData\\LocalLow\\Team Cherry\\Hollow Knight"
+  ],
+  "filePattern": "user*.dat",
+  "saveFormat": "auto",
+  "es3Password": "",
+  "notes": "Protect Steel Soul (Permadeath) runs with F5/F9 Time-Machine snapshots and lock Geo / Masks / Soul via Live Memory Trainer + Tactical Bullet-Time (F11)!",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "hk_geo",
+      "label": "Max Geo Currency (99,999)",
+      "description": "Scan exact Geo (Int32) -> kill 1 enemy -> Next Scan -> Set 99,999",
+      "category": "Economy",
+      "hotkey": "F1",
+      "valueType": "int32",
+      "defaultValue": "99999",
+      "hint": "Int32 exact Geo"
+    },
+    {
+      "id": "hk_masks",
+      "label": "Infinite Mask Health (9)",
+      "description": "Scan current Mask count (Int32, e.g. 5) -> take 1 hit -> Next Scan -> Freeze 9",
+      "category": "Survival",
+      "hotkey": "F2",
+      "valueType": "int32",
+      "defaultValue": "9",
+      "hint": "Int32 Masks = 5..9"
+    }
+  ]
+}

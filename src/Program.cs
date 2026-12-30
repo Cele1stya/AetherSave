@@ -55,7 +55,12 @@ namespace AetherSave
             UniversalSaveEngine saveEngine = new UniversalSaveEngine(profiles);
             TimeMachineEngine timeMachine = new TimeMachineEngine(appDataVault);
             GalleryUnlockerEngine galleryEngine = new GalleryUnlockerEngine(timeMachine);
-            MemoryTrainerEngine trainerEngine = new MemoryTrainerEngine(profiles, true);
+            MemoryTrainerEngine trainerEngine = new MemoryTrainerEngine(profiles, true, appDataVault);
+
+            AppDomain.CurrentDomain.ProcessExit += delegate
+            {
+                try { trainerEngine.ForceResumeTacticalTarget(); } catch { }
+            };
 
             // Wire global in-game F5 / F9 Time-Machine hotkeys
             trainerEngine.OnQuickSnapshotHotkey = delegate
@@ -75,7 +80,7 @@ namespace AetherSave
             if (headlessPort > 0)
             {
                 System.Threading.ManualResetEvent quitEvent = new System.Threading.ManualResetEvent(false);
-                using (AetherServer headlessServer = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine, galleryEngine))
+                using (AetherServer headlessServer = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine, galleryEngine, null))
                 {
                     headlessServer.OnShutdownRequested = delegate { quitEvent.Set(); };
                     headlessServer.Start();
@@ -86,9 +91,20 @@ namespace AetherSave
                 return 0;
             }
 
-            using (AetherServer server = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine, galleryEngine))
+            using (InGameOverlayForm overlayHud = new InGameOverlayForm(trainerEngine, timeMachine))
+            using (AetherServer server = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine, galleryEngine, overlayHud))
             using (NotifyIcon tray = new NotifyIcon())
             {
+                // Ensure handle is created on STA thread so F10 background hotkey & HTTP bridge can toggle safely via BeginInvoke
+                IntPtr dummyHandle = overlayHud.Handle;
+                overlayHud.Hide();
+
+                trainerEngine.OnToggleOverlayHotkey = delegate
+                {
+                    if (!overlayHud.IsDisposed)
+                        overlayHud.BeginInvoke(new MethodInvoker(delegate { overlayHud.ToggleOverlay(); }));
+                };
+
                 server.Start();
 
                 tray.Text = "AetherSave — Universal Save Editor & Live Trainer";
@@ -97,6 +113,7 @@ namespace AetherSave
 
                 ContextMenu trayMenu = new ContextMenu();
                 trayMenu.MenuItems.Add("Open AetherSave Studio", delegate { LaunchDesktopAppWindow(appUrl); });
+                trayMenu.MenuItems.Add("Toggle In-Game HUD Overlay (F10)", delegate { overlayHud.ToggleOverlay(); });
                 trayMenu.MenuItems.Add("-");
                 trayMenu.MenuItems.Add("Quick Time-Machine Snapshot (F5)", delegate
                 {
@@ -109,6 +126,7 @@ namespace AetherSave
                 trayMenu.MenuItems.Add("-");
                 trayMenu.MenuItems.Add("Exit AetherSave", delegate
                 {
+                    trainerEngine.ForceResumeTacticalTarget();
                     tray.Visible = false;
                     Application.Exit();
                 });
@@ -117,6 +135,7 @@ namespace AetherSave
 
                 server.OnShutdownRequested = delegate
                 {
+                    trainerEngine.ForceResumeTacticalTarget();
                     tray.Visible = false;
                     Application.Exit();
                 };
@@ -165,14 +184,13 @@ namespace AetherSave
                 {
                     ProcessStartInfo psi = new ProcessStartInfo();
                     psi.FileName = edgeCandidates[i];
-                    psi.Arguments = "--app=" + url + " --window-size=1380,880 --disable-extensions";
+                    psi.Arguments = "--app=" + url + " --window-size=1400,900 --disable-extensions";
                     psi.UseShellExecute = true;
                     Process.Start(psi);
                     return;
                 }
             }
 
-            // Fallback to default browser if Edge is absent
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
     }

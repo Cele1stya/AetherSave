@@ -8,7 +8,7 @@ namespace AetherSave.Core
 {
     /// <summary>
     /// Loads embedded built-in JSON game schemas AND community-extensible external profiles/*.json,
-    /// plus auto-discovers installed game saves on the PC.
+    /// plus auto-discovers installed game saves across Unity, Unreal Engine 4/5, Ren'Py, Godot, RPG Maker, and My Games.
     /// </summary>
     public static class ProfileManager
     {
@@ -143,44 +143,48 @@ namespace AetherSave.Core
             List<Dictionary<string, object>> discovered = new List<Dictionary<string, object>>();
             HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Scan known game profile save directories (skip overly broad root folders like %LOCALAPPDATA%)
+            // 1. Scan known game profile save directories (skip generic root folders)
             for (int i = 0; i < profiles.Count; i++)
             {
                 GameProfile p = profiles[i];
                 for (int s = 0; s < p.SavePaths.Count; s++)
                 {
-                    string rawTemplate = p.SavePaths[s];
-                    if (string.Equals(rawTemplate.Trim(), "%LOCALAPPDATA%", StringComparison.OrdinalIgnoreCase))
+                    string rawTemplate = (p.SavePaths[s] ?? "").Trim();
+                    if (string.IsNullOrEmpty(rawTemplate) ||
+                        string.Equals(rawTemplate, "%LOCALAPPDATA%", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(rawTemplate, "%APPDATA%", StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     string expanded = Environment.ExpandEnvironmentVariables(rawTemplate);
                     if (!Directory.Exists(expanded)) continue;
 
-                    string pattern = string.IsNullOrEmpty(p.FilePattern) ? "*.*" : p.FilePattern;
-                    try
+                    string[] patterns = (string.IsNullOrEmpty(p.FilePattern) ? "*.*" : p.FilePattern).Split(';');
+                    for (int patIdx = 0; patIdx < patterns.Length; patIdx++)
                     {
-                        string[] files = Directory.GetFiles(expanded, pattern, SearchOption.AllDirectories);
-                        for (int f = 0; f < Math.Min(files.Length, 20); f++)
+                        try
                         {
-                            FileInfo fi = new FileInfo(files[f]);
-                            if (seenPaths.Contains(fi.FullName)) continue;
-                            seenPaths.Add(fi.FullName);
-
-                            discovered.Add(BuildSaveHitEntry(p.Id, p.Title, p.Engine, fi));
+                            string[] files = Directory.GetFiles(expanded, patterns[patIdx].Trim(), SearchOption.AllDirectories);
+                            for (int f = 0; f < Math.Min(files.Length, 16); f++)
+                            {
+                                FileInfo fi = new FileInfo(files[f]);
+                                if (IsNoiseFile(fi) || seenPaths.Contains(fi.FullName)) continue;
+                                seenPaths.Add(fi.FullName);
+                                discovered.Add(BuildSaveHitEntry(p.Id, p.Title, p.Engine, fi));
+                            }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
             }
 
-            // 2. Clean heuristic scan of %UserProfile%\AppData\LocalLow for Unity (.es3 / save*.json / *.sav)
+            // 2. Unity Engine Ecosystem: %USERPROFILE%\AppData\LocalLow\<Studio>\<Game>
             try
             {
                 string localLow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow");
                 if (Directory.Exists(localLow))
                 {
                     string[] studios = Directory.GetDirectories(localLow);
-                    for (int st = 0; st < Math.Min(studios.Length, 60); st++)
+                    for (int st = 0; st < Math.Min(studios.Length, 80); st++)
                     {
                         string studioName = Path.GetFileName(studios[st]);
                         if (IsIgnoredVendorFolder(studioName)) continue;
@@ -188,11 +192,109 @@ namespace AetherSave.Core
                         string[] gameDirs;
                         try { gameDirs = Directory.GetDirectories(studios[st]); } catch { continue; }
 
-                        for (int gd = 0; gd < Math.Min(gameDirs.Length, 10); gd++)
+                        for (int gd = 0; gd < Math.Min(gameDirs.Length, 12); gd++)
                         {
                             string gameName = Path.GetFileName(gameDirs[gd]);
-                            ScanFolderForCleanSaves(gameDirs[gd], studioName, gameName, seenPaths, discovered);
+                            ScanFolderForCleanSaves(
+                                gameDirs[gd],
+                                gameName + " (" + studioName + ")",
+                                "Unity Engine",
+                                new string[] { "*.es3", "*.sav", "*.nson", "save*.json", "slot*.json", "player*.json", "*.rpgsave", "*.rmmzsave" },
+                                seenPaths,
+                                discovered);
                         }
+                    }
+                }
+            }
+            catch { }
+
+            // 3. Unreal Engine 4 & 5 Ecosystem: %LOCALAPPDATA%\<Game>\Saved\SaveGames\*.sav
+            try
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (Directory.Exists(localApp))
+                {
+                    string[] dirs = Directory.GetDirectories(localApp);
+                    for (int i = 0; i < Math.Min(dirs.Length, 200); i++)
+                    {
+                        string folderName = Path.GetFileName(dirs[i]);
+                        if (IsIgnoredVendorFolder(folderName)) continue;
+
+                        string ueSaveDir = Path.Combine(dirs[i], "Saved", "SaveGames");
+                        if (Directory.Exists(ueSaveDir))
+                        {
+                            ScanFolderForCleanSaves(
+                                ueSaveDir,
+                                HumanizeFolderTitle(folderName) + " (Unreal Engine)",
+                                "Unreal Engine 4/5",
+                                new string[] { "*.sav" },
+                                seenPaths,
+                                discovered);
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            // 4. Ren'Py Visual Novels (%APPDATA%\RenPy\<Game>\*.save) & Godot Engine (%APPDATA%\Godot\app_userdata\<Game>)
+            try
+            {
+                string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                string renpyRoot = Path.Combine(roaming, "RenPy");
+                if (Directory.Exists(renpyRoot))
+                {
+                    string[] vnDirs = Directory.GetDirectories(renpyRoot);
+                    for (int i = 0; i < Math.Min(vnDirs.Length, 60); i++)
+                    {
+                        string vnName = Path.GetFileName(vnDirs[i]);
+                        if (vnName.StartsWith("launcher", StringComparison.OrdinalIgnoreCase)) continue;
+                        ScanFolderForCleanSaves(
+                            vnDirs[i],
+                            CleanRenpyTitle(vnName) + " (Ren'Py)",
+                            "Ren'Py Visual Novel",
+                            new string[] { "*.save" },
+                            seenPaths,
+                            discovered);
+                    }
+                }
+
+                string godotRoot = Path.Combine(roaming, "Godot", "app_userdata");
+                if (Directory.Exists(godotRoot))
+                {
+                    string[] gdDirs = Directory.GetDirectories(godotRoot);
+                    for (int i = 0; i < Math.Min(gdDirs.Length, 60); i++)
+                    {
+                        string gdName = Path.GetFileName(gdDirs[i]);
+                        ScanFolderForCleanSaves(
+                            gdDirs[i],
+                            gdName + " (Godot)",
+                            "Godot Engine",
+                            new string[] { "*.save", "*.json", "*.tres", "*.cfg", "*.dat" },
+                            seenPaths,
+                            discovered);
+                    }
+                }
+            }
+            catch { }
+
+            // 5. Documents\My Games\<Game> (Indie, RPG Maker, & PC Classics)
+            try
+            {
+                string myGames = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games");
+                if (Directory.Exists(myGames))
+                {
+                    string[] mgDirs = Directory.GetDirectories(myGames);
+                    for (int i = 0; i < Math.Min(mgDirs.Length, 60); i++)
+                    {
+                        string gName = Path.GetFileName(mgDirs[i]);
+                        if (IsIgnoredVendorFolder(gName)) continue;
+                        ScanFolderForCleanSaves(
+                            mgDirs[i],
+                            gName,
+                            "PC Game",
+                            new string[] { "*.sav", "*.es3", "*.rpgsave", "*.rmmzsave", "*.rvdata2", "*.rvdata", "*.rxdata", "save*.json" },
+                            seenPaths,
+                            discovered);
                     }
                 }
             }
@@ -211,12 +313,12 @@ namespace AetherSave.Core
 
         private static void ScanFolderForCleanSaves(
             string gameDir,
-            string studioName,
-            string gameName,
+            string displayTitle,
+            string defaultEngine,
+            string[] patterns,
             HashSet<string> seenPaths,
             List<Dictionary<string, object>> discovered)
         {
-            string[] patterns = new string[] { "*.es3", "*.sav", "*.rpgsave", "*.rmmzsave" };
             for (int p = 0; p < patterns.Length; p++)
             {
                 string[] files;
@@ -224,75 +326,110 @@ namespace AetherSave.Core
                 for (int f = 0; f < Math.Min(files.Length, 8); f++)
                 {
                     FileInfo fi = new FileInfo(files[f]);
-                    if (seenPaths.Contains(fi.FullName)) continue;
-                    // Ignore Unity telemetry / crash / log / cache files
-                    string lowerFull = fi.FullName.ToLowerInvariant();
-                    if (lowerFull.Contains("\\unity\\") || lowerFull.Contains("\\crashes\\") || lowerFull.Contains("\\logs\\"))
-                        continue;
+                    if (IsNoiseFile(fi) || seenPaths.Contains(fi.FullName)) continue;
 
                     seenPaths.Add(fi.FullName);
+                    string lowerFull = fi.FullName.ToLowerInvariant();
                     bool isRepo = lowerFull.Contains("semiwork\\repo");
                     string profId = isRepo ? "repo" : "";
-                    string title = isRepo ? "R.E.P.O." : (gameName + " (" + studioName + ")");
-                    string engine = fi.Extension.Equals(".es3", StringComparison.OrdinalIgnoreCase) ? "Unity (.es3)" :
-                                    (fi.Extension.Equals(".sav", StringComparison.OrdinalIgnoreCase) ? "Unreal / Binary (.sav)" : "RPG Maker");
+                    string title = isRepo ? "R.E.P.O." : displayTitle;
+                    string ext = fi.Extension.ToLowerInvariant();
+                    string engine = ext == ".es3" ? "Unity (.es3)" :
+                                    (ext == ".sav" ? defaultEngine :
+                                    (ext == ".rpgsave" || ext == ".rmmzsave" || ext == ".rvdata2" || ext == ".rvdata" || ext == ".rxdata" ? "RPG Maker" : defaultEngine));
                     discovered.Add(BuildSaveHitEntry(profId, title, engine, fi));
                 }
             }
+        }
+
+        private static bool IsNoiseFile(FileInfo fi)
+        {
+            if (fi == null || !fi.Exists) return true;
+            if (fi.Length == 0 || fi.Length > 60 * 1024 * 1024) return true;
+            string lowerFull = fi.FullName.ToLowerInvariant();
+            string lowerName = fi.Name.ToLowerInvariant();
+            if (lowerFull.Contains("\\unity\\") || lowerFull.Contains("\\crashes\\") || lowerFull.Contains("\\logs\\") ||
+                lowerFull.Contains("\\shader") || lowerFull.Contains("\\cache\\") || lowerFull.Contains("\\telemetry"))
+                return true;
+            if (lowerName == "steam_autocloud.vdf" || lowerName.EndsWith(".log") || lowerName.EndsWith(".tmp") ||
+                lowerName.EndsWith(".bak") || lowerName.Contains("crash"))
+                return true;
+            return false;
+        }
+
+        private static string CleanRenpyTitle(string rawDir)
+        {
+            int dash = rawDir.LastIndexOf('-');
+            if (dash > 2)
+            {
+                string suffix = rawDir.Substring(dash + 1);
+                long dummy;
+                if (long.TryParse(suffix, out dummy))
+                    return rawDir.Substring(0, dash);
+            }
+            return rawDir;
+        }
+
+        private static string HumanizeFolderTitle(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "Game";
+            return raw.Replace("_", " ");
         }
 
         private static Dictionary<string, object> BuildSaveHitEntry(string profileId, string gameTitle, string engine, FileInfo fi)
         {
             string kindBadge = "Save Data";
             string lowerName = fi.Name.ToLowerInvariant();
-            string lowerFull = fi.FullName.ToLowerInvariant();
-            if (lowerName.Contains("meta") || lowerName.Contains("setting") || lowerName.Contains("config") || lowerName.Contains("option"))
+            if (lowerName.Contains("meta") || lowerName.Contains("setting") || lowerName.Contains("config") || lowerName.Contains("option") || lowerName.Contains("input"))
                 kindBadge = "Settings / Kosmetik";
-            else if (lowerFull.Contains("\\saves\\repo_save"))
-                kindBadge = "Save Run Utama";
+            else if (lowerName.StartsWith("global.") || lowerName.Contains("persistent") || lowerName.EndsWith("_sf.sav"))
+                kindBadge = "Global / Galeri";
 
             Dictionary<string, object> hit = new Dictionary<string, object>();
             hit["profileId"] = profileId;
             hit["gameTitle"] = gameTitle;
-            hit["kindBadge"] = kindBadge;
             hit["engine"] = engine;
-            hit["filePath"] = fi.FullName;
+            hit["kindBadge"] = kindBadge;
             hit["fileName"] = fi.Name;
-            hit["folderPath"] = fi.DirectoryName;
-            hit["lastModified"] = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+            hit["filePath"] = fi.FullName;
             hit["sizeBytes"] = fi.Length;
+            hit["lastModified"] = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
             return hit;
         }
 
-        private static bool IsIgnoredVendorFolder(string name)
+        private static bool IsIgnoredVendorFolder(string folderName)
         {
-            if (string.IsNullOrEmpty(name)) return true;
-            string[] skip = new string[] { "Microsoft", "Unity", "Mozilla", "Google", "Adobe", "AMD", "NVIDIA", "Intel", "Temp", "webviewdata", "Apple", "Sun" };
-            for (int i = 0; i < skip.Length; i++)
-            {
-                if (name.StartsWith(skip[i], StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
+            string n = (folderName ?? "").ToLowerInvariant();
+            return n == "microsoft" || n == "google" || n == "mozilla" || n == "adobe" ||
+                   n == "intel" || n == "nvidia" || n == "nvidia corporation" || n == "amd" ||
+                   n == "unity" || n == "temp" || n == "packages" || n == "connecteddevicesplatform" ||
+                   n == "d3dscache" || n == "cef" || n == "discord" || n == "steam" ||
+                   n == "epicgameslauncher" || n == "unrealengine" || n == "crashreportclient" ||
+                   n == "programs" || n == "pip" || n == "npm-cache" || n == "yarn";
         }
 
         private static string GetStr(Dictionary<string, object> d, string k)
         {
-            object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : "";
+            object v;
+            return (d != null && d.TryGetValue(k, out v) && v != null) ? Convert.ToString(v) : "";
         }
 
         private static long GetLong(Dictionary<string, object> d, string k)
         {
-            object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToInt64(v) : 0L;
+            object v;
+            return (d != null && d.TryGetValue(k, out v) && v != null) ? Convert.ToInt64(v) : 0L;
         }
 
         private static bool GetBool(Dictionary<string, object> d, string k)
         {
-            object v; return d.TryGetValue(k, out v) && v is bool && (bool)v;
+            object v;
+            return (d != null && d.TryGetValue(k, out v) && v is bool) && (bool)v;
         }
 
         private static List<object> GetList(Dictionary<string, object> d, string k)
         {
-            object v; return d.TryGetValue(k, out v) ? (v as List<object>) : null;
+            object v;
+            return (d != null && d.TryGetValue(k, out v)) ? (v as List<object>) : null;
         }
     }
 }

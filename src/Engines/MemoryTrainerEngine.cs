@@ -2,15 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using AetherSave.Core;
 
 namespace AetherSave.Engines
 {
     /// <summary>
-    /// Native Win64 Live Process Memory Scanner, AOB Pattern Matcher, 50ms Value Freezer,
-    /// and Global In-Game Hotkey Listener (F1..F9) for Offline / Mod-Friendly PC Games.
+    /// Native Win64 Live Process Memory Scanner (Exact + Unknown Health-Bar Range + Int16/32/64/Float/Double),
+    /// AOB Pattern Matcher, 50ms Value Freezer, Tactical Bullet-Time / Pause Engine (F11),
+    /// Free Saved Cheat Tables, and Global In-Game Hotkey Listener (F1..F11).
     /// </summary>
     public class MemoryTrainerEngine : IDisposable
     {
@@ -18,6 +21,7 @@ namespace AetherSave.Engines
         private const uint PROCESS_VM_READ = 0x0010;
         private const uint PROCESS_VM_WRITE = 0x0020;
         private const uint PROCESS_VM_OPERATION = 0x0008;
+        private const uint THREAD_SUSPEND_RESUME = 0x0002;
 
         private const uint MEM_COMMIT = 0x1000;
         private const uint PAGE_READWRITE = 0x04;
@@ -42,6 +46,15 @@ namespace AetherSave.Engines
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenThread(uint dwDesiredAccess, bool bInheritHandle, uint dwThreadId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint SuspendThread(IntPtr hThread);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern int ResumeThread(IntPtr hThread);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
@@ -70,31 +83,62 @@ namespace AetherSave.Engines
         private List<ScanCandidate> _scanCandidates = new List<ScanCandidate>();
         private int _currentScanPid = 0;
         private string _currentScanType = "int32";
+        private string _savedCheatsFilePath = "";
+
+        // Tactical Bullet-Time / Instant Freeze state (WeMod/Wand-beating zero-injection speed control)
+        private int _tacticalPid = 0;
+        private double _tacticalSpeed = 1.0;        // 1.0 = Normal, 0.5 = Slow-Mo, 0.25 = Bullet-Time, 0.0 = Tactical Pause
+        private double _preferredSlowSpeed = 0.25;  // Used when toggling F11 in-game
+        private bool _isCurrentlySuspended = false;
+
         private bool _running = true;
         private bool _enableBeep = true;
         private Thread _workerThread;
+        private Thread _tacticalThread;
         private readonly bool[] _keyWasDown = new bool[16];
         private string _lastHotkeyEvent = "";
 
-        public Action OnQuickSnapshotHotkey; // F5
-        public Action OnQuickRestoreHotkey;  // F9
+        public Action OnQuickSnapshotHotkey;  // F5
+        public Action OnQuickRestoreHotkey;   // F9
+        public Action OnToggleOverlayHotkey;  // F10
 
-        public MemoryTrainerEngine(List<GameProfile> profiles, bool enableBackgroundLoops = true)
+        public MemoryTrainerEngine(List<GameProfile> profiles, bool enableBackgroundLoops = true, string vaultDir = "")
         {
             _profiles = profiles ?? new List<GameProfile>();
             _enableBeep = enableBackgroundLoops;
+            if (!string.IsNullOrEmpty(vaultDir))
+            {
+                Directory.CreateDirectory(vaultDir);
+                _savedCheatsFilePath = Path.Combine(vaultDir, "saved_cheats.json");
+            }
+
             if (enableBackgroundLoops)
             {
                 _workerThread = new Thread(BackgroundTrainerLoop);
                 _workerThread.IsBackground = true;
                 _workerThread.Name = "AetherTrainerLoop";
                 _workerThread.Start();
+
+                _tacticalThread = new Thread(TacticalBulletTimeLoop);
+                _tacticalThread.IsBackground = true;
+                _tacticalThread.Name = "AetherBulletTimeLoop";
+                _tacticalThread.Start();
             }
         }
 
         public string GetLastHotkeyEvent()
         {
             return _lastHotkeyEvent;
+        }
+
+        public double GetCurrentTacticalSpeed()
+        {
+            return _tacticalSpeed;
+        }
+
+        public int GetTacticalPid()
+        {
+            return _tacticalPid;
         }
 
         public List<MemoryProcessInfo> ListCandidateProcesses(bool includeSystemNoise)
@@ -126,7 +170,6 @@ namespace AetherSave.Engines
                     long memMb = 0;
                     try { memMb = p.WorkingSet64 / (1024 * 1024); } catch { }
 
-                    // Prioritize processes with windows, decent RAM, or matched game profiles
                     string matchedProfile = MatchProfileByProcessName(pName);
                     if (!includeSystemNoise && string.IsNullOrEmpty(title) && string.IsNullOrEmpty(matchedProfile) && memMb < 40)
                         continue;
@@ -194,33 +237,185 @@ namespace AetherSave.Engines
         }
 
         // =====================================================================
-        // LIVE VALUE MEMORY SCANNER (FIRST SCAN & NEXT SCAN)
+        // TACTICAL BULLET-TIME & INSTANT GAME PAUSE (F11) — ZERO DLL INJECTION!
         // =====================================================================
 
-        public List<MemoryScanHit> FirstScan(int pid, string valueType, string targetValueStr, out int totalHits)
+        public double SetTacticalSpeed(int pid, double speedFactor)
+        {
+            if (speedFactor >= 0.99 || pid <= 0)
+            {
+                ForceResumeTacticalTarget();
+                _tacticalSpeed = 1.0;
+                return 1.0;
+            }
+
+            if (pid == Process.GetCurrentProcess().Id)
+                throw new InvalidOperationException("Cannot suspend AetherSave's own process.");
+
+            string procName;
+            EnsureProcessSafeToAttach(pid, out procName);
+
+            if (_tacticalPid != 0 && _tacticalPid != pid)
+                ForceResumeTacticalTarget();
+
+            if (speedFactor < 0.0) speedFactor = 0.0;
+            _tacticalPid = pid;
+            _tacticalSpeed = speedFactor;
+            if (speedFactor < 0.99)
+                _preferredSlowSpeed = speedFactor;
+
+            if (speedFactor == 0.0)
+                SetProcessSuspended(pid, true);
+
+            return _tacticalSpeed;
+        }
+
+        public void ForceResumeTacticalTarget()
+        {
+            int oldPid = _tacticalPid;
+            _tacticalSpeed = 1.0;
+            _tacticalPid = 0;
+            if (oldPid > 0)
+            {
+                SetProcessSuspended(oldPid, false);
+                // Extra resume pass in case a thread had >1 suspend count
+                SetProcessSuspended(oldPid, false);
+            }
+            _isCurrentlySuspended = false;
+        }
+
+        private void SetProcessSuspended(int pid, bool suspend)
+        {
+            if (pid <= 0 || pid == Process.GetCurrentProcess().Id) return;
+            try
+            {
+                Process proc = Process.GetProcessById(pid);
+                foreach (ProcessThread pt in proc.Threads)
+                {
+                    IntPtr hThread = OpenThread(THREAD_SUSPEND_RESUME, false, (uint)pt.Id);
+                    if (hThread != IntPtr.Zero)
+                    {
+                        try
+                        {
+                            if (suspend) SuspendThread(hThread);
+                            else ResumeThread(hThread);
+                        }
+                        finally
+                        {
+                            CloseHandle(hThread);
+                        }
+                    }
+                }
+                _isCurrentlySuspended = suspend;
+            }
+            catch
+            {
+                _isCurrentlySuspended = false;
+            }
+        }
+
+        private void TacticalBulletTimeLoop()
+        {
+            while (_running)
+            {
+                try
+                {
+                    int pid = _tacticalPid;
+                    double spd = _tacticalSpeed;
+
+                    if (pid <= 0 || spd >= 0.99)
+                    {
+                        if (_isCurrentlySuspended && pid > 0)
+                            SetProcessSuspended(pid, false);
+                        Thread.Sleep(60);
+                        continue;
+                    }
+
+                    if (spd <= 0.01)
+                    {
+                        // Full Tactical Pause (0.0x)
+                        if (!_isCurrentlySuspended)
+                            SetProcessSuspended(pid, true);
+                        Thread.Sleep(60);
+                        continue;
+                    }
+
+                    // Micro Duty-Cycle Bullet-Time (e.g. 0.5x = 22ms run / 22ms hold; 0.25x = 12ms run / 36ms hold)
+                    int cycleMs = 48;
+                    int runMs = Math.Max(8, (int)Math.Round(cycleMs * spd));
+                    int holdMs = Math.Max(8, cycleMs - runMs);
+
+                    SetProcessSuspended(pid, false);
+                    Thread.Sleep(runMs);
+                    if (_tacticalPid == pid && _tacticalSpeed < 0.99 && _tacticalSpeed > 0.01)
+                    {
+                        SetProcessSuspended(pid, true);
+                        Thread.Sleep(holdMs);
+                    }
+                }
+                catch
+                {
+                    Thread.Sleep(60);
+                }
+            }
+        }
+
+        // =====================================================================
+        // LIVE VALUE MEMORY SCANNER (EXACT + HEALTH-BAR RANGE + INT16/32/64/FLOAT/DOUBLE)
+        // =====================================================================
+
+        public List<MemoryScanHit> FirstScan(int pid, string valueType, string targetValueStr, out int totalHits, string scanMode = "exact")
         {
             string procName;
             EnsureProcessSafeToAttach(pid, out procName);
 
             string vType = string.IsNullOrEmpty(valueType) ? "int32" : valueType.ToLowerInvariant();
-            double targetNum = double.Parse(targetValueStr, CultureInfo.InvariantCulture);
+            string mode = string.IsNullOrEmpty(scanMode) ? "exact" : scanMode.ToLowerInvariant();
             int stride = GetTypeSize(vType);
+
+            bool isRangeScan = (mode == "range" || mode == "bar" || (targetValueStr != null && targetValueStr.Contains("..")));
+            double minVal = 0;
+            double maxVal = 0;
+            double targetNum = 0;
+
+            if (isRangeScan)
+            {
+                if (!string.IsNullOrEmpty(targetValueStr) && targetValueStr.Contains(".."))
+                {
+                    string[] bounds = targetValueStr.Split(new string[] { ".." }, StringSplitOptions.RemoveEmptyEntries);
+                    if (bounds.Length == 2)
+                    {
+                        minVal = double.Parse(bounds[0].Trim(), CultureInfo.InvariantCulture);
+                        maxVal = double.Parse(bounds[1].Trim(), CultureInfo.InvariantCulture);
+                    }
+                }
+                if (maxVal <= minVal)
+                {
+                    // Smart Health / Stamina / ODM Gas Bar default range (catches both 0.05..1.0 Unity normalized sliders AND 1..2500 HP bars!)
+                    minVal = (vType == "float" || vType == "double") ? 0.05 : 1.0;
+                    maxVal = 2500.0;
+                }
+            }
+            else
+            {
+                targetNum = double.Parse(targetValueStr, CultureInfo.InvariantCulture);
+            }
 
             IntPtr hProc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid);
             if (hProc == IntPtr.Zero)
                 throw new InvalidOperationException("Cannot open process PID " + pid + " (Run AetherSave as Administrator for elevated games).");
 
             List<ScanCandidate> found = new List<ScanCandidate>();
-            const int MaxStoredCandidates = 250000;
+            int maxCap = isRangeScan ? 350000 : 250000;
 
             try
             {
                 long address = 0x10000;
                 long maxAddress = 0x7FFFFFFEFFFFL;
                 IntPtr mbiSize = new IntPtr(Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)));
-                byte[] chunkBuf = new byte[4 * 1024 * 1024]; // Reusable 4MB scan buffer
+                byte[] chunkBuf = new byte[4 * 1024 * 1024];
 
-                while (address < maxAddress && found.Count < MaxStoredCandidates)
+                while (address < maxAddress && found.Count < maxCap)
                 {
                     MEMORY_BASIC_INFORMATION mbi;
                     IntPtr res = VirtualQueryEx(hProc, new IntPtr(address), out mbi, mbiSize);
@@ -239,14 +434,17 @@ namespace AetherSave.Engines
                     if (isCommitted && !isGuarded && isWritableData && regionSize <= 1024L * 1024L * 1024L)
                     {
                         long offset = 0;
-                        while (offset < regionSize && found.Count < MaxStoredCandidates)
+                        while (offset < regionSize && found.Count < maxCap)
                         {
                             int toRead = (int)Math.Min(chunkBuf.Length, regionSize - offset);
                             IntPtr bytesReadPtr;
                             if (ReadProcessMemory(hProc, new IntPtr(regionBase + offset), chunkBuf, toRead, out bytesReadPtr))
                             {
                                 int bytesRead = bytesReadPtr.ToInt32();
-                                ScanBufferForValue(chunkBuf, bytesRead, regionBase + offset, vType, stride, targetNum, found, MaxStoredCandidates);
+                                if (isRangeScan)
+                                    ScanBufferForRange(chunkBuf, bytesRead, regionBase + offset, vType, stride, minVal, maxVal, found, maxCap);
+                                else
+                                    ScanBufferForValue(chunkBuf, bytesRead, regionBase + offset, vType, stride, targetNum, found, maxCap);
                             }
                             offset += toRead;
                         }
@@ -276,7 +474,21 @@ namespace AetherSave.Engines
         private static void ScanBufferForValue(byte[] buf, int len, long baseAddr, string vType, int stride, double target, List<ScanCandidate> output, int maxCap)
         {
             int limit = len - stride;
-            if (vType == "int32")
+            if (vType == "int16")
+            {
+                short targetShort = (short)target;
+                for (int i = 0; i <= limit; i += 2)
+                {
+                    short val = BitConverter.ToInt16(buf, i);
+                    if (val == targetShort)
+                    {
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
+                        output.Add(c);
+                        if (output.Count >= maxCap) return;
+                    }
+                }
+            }
+            else if (vType == "int32")
             {
                 int targetInt = (int)target;
                 for (int i = 0; i <= limit; i += 4)
@@ -284,9 +496,7 @@ namespace AetherSave.Engines
                     int val = BitConverter.ToInt32(buf, i);
                     if (val == targetInt)
                     {
-                        ScanCandidate c;
-                        c.Address = baseAddr + i;
-                        c.LastNumericValue = val;
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
                         output.Add(c);
                         if (output.Count >= maxCap) return;
                     }
@@ -300,9 +510,7 @@ namespace AetherSave.Engines
                     long val = BitConverter.ToInt64(buf, i);
                     if (val == targetLong)
                     {
-                        ScanCandidate c;
-                        c.Address = baseAddr + i;
-                        c.LastNumericValue = val;
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
                         output.Add(c);
                         if (output.Count >= maxCap) return;
                     }
@@ -317,9 +525,7 @@ namespace AetherSave.Engines
                     float val = BitConverter.ToSingle(buf, i);
                     if (!float.IsNaN(val) && Math.Abs(val - targetF) <= tol)
                     {
-                        ScanCandidate c;
-                        c.Address = baseAddr + i;
-                        c.LastNumericValue = val;
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
                         output.Add(c);
                         if (output.Count >= maxCap) return;
                     }
@@ -333,9 +539,85 @@ namespace AetherSave.Engines
                     double val = BitConverter.ToDouble(buf, i);
                     if (!double.IsNaN(val) && Math.Abs(val - target) <= tol)
                     {
-                        ScanCandidate c;
-                        c.Address = baseAddr + i;
-                        c.LastNumericValue = val;
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
+                        output.Add(c);
+                        if (output.Count >= maxCap) return;
+                    }
+                }
+            }
+        }
+
+        private static void ScanBufferForRange(byte[] buf, int len, long baseAddr, string vType, int stride, double minVal, double maxVal, List<ScanCandidate> output, int maxCap)
+        {
+            int limit = len - stride;
+            if (vType == "int32")
+            {
+                int minI = (int)minVal;
+                int maxI = (int)maxVal;
+                for (int i = 0; i <= limit; i += 4)
+                {
+                    int val = BitConverter.ToInt32(buf, i);
+                    if (val >= minI && val <= maxI)
+                    {
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
+                        output.Add(c);
+                        if (output.Count >= maxCap) return;
+                    }
+                }
+            }
+            else if (vType == "float")
+            {
+                float minF = (float)minVal;
+                float maxF = (float)maxVal;
+                for (int i = 0; i <= limit; i += 4)
+                {
+                    float val = BitConverter.ToSingle(buf, i);
+                    if (!float.IsNaN(val) && !float.IsInfinity(val) && val >= minF && val <= maxF)
+                    {
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
+                        output.Add(c);
+                        if (output.Count >= maxCap) return;
+                    }
+                }
+            }
+            else if (vType == "double")
+            {
+                for (int i = 0; i <= limit; i += 8)
+                {
+                    double val = BitConverter.ToDouble(buf, i);
+                    if (!double.IsNaN(val) && !double.IsInfinity(val) && val >= minVal && val <= maxVal)
+                    {
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
+                        output.Add(c);
+                        if (output.Count >= maxCap) return;
+                    }
+                }
+            }
+            else if (vType == "int16")
+            {
+                short minS = (short)Math.Max(short.MinValue, minVal);
+                short maxS = (short)Math.Min(short.MaxValue, maxVal);
+                for (int i = 0; i <= limit; i += 2)
+                {
+                    short val = BitConverter.ToInt16(buf, i);
+                    if (val >= minS && val <= maxS)
+                    {
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
+                        output.Add(c);
+                        if (output.Count >= maxCap) return;
+                    }
+                }
+            }
+            else if (vType == "int64")
+            {
+                long minL = (long)minVal;
+                long maxL = (long)maxVal;
+                for (int i = 0; i <= limit; i += 8)
+                {
+                    long val = BitConverter.ToInt64(buf, i);
+                    if (val >= minL && val <= maxL)
+                    {
+                        ScanCandidate c; c.Address = baseAddr + i; c.LastNumericValue = val;
                         output.Add(c);
                         if (output.Count >= maxCap) return;
                     }
@@ -386,7 +668,7 @@ namespace AetherSave.Engines
                         continue;
 
                     double curVal = DecodeNumeric(buf, vType);
-                    if (double.IsNaN(curVal)) continue;
+                    if (double.IsNaN(curVal) || double.IsInfinity(curVal)) continue;
 
                     bool match = false;
                     if (scanMode == "exact")
@@ -433,7 +715,7 @@ namespace AetherSave.Engines
             EnsureProcessSafeToAttach(pid, out procName);
 
             string[] parts = patternHex.Trim().Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            int[] pattern = new int[parts.Length]; // -1 = wildcard ??
+            int[] pattern = new int[parts.Length];
             for (int i = 0; i < parts.Length; i++)
             {
                 if (parts[i] == "?" || parts[i] == "??") pattern[i] = -1;
@@ -506,7 +788,7 @@ namespace AetherSave.Engines
         }
 
         // =====================================================================
-        // LIVE MEMORY READ / WRITE & CHEAT FREEZER TABLE
+        // LIVE MEMORY READ / WRITE & CHEAT FREEZER TABLE + FREE SAVED MODS
         // =====================================================================
 
         public string ReadMemoryValue(int pid, long address, string valueType)
@@ -521,7 +803,7 @@ namespace AetherSave.Engines
                 if (!ReadProcessMemory(hProc, new IntPtr(address), buf, size, out read) || read.ToInt32() != size)
                     return "N/A";
                 double val = DecodeNumeric(buf, valueType);
-                if (valueType == "int32" || valueType == "int64")
+                if (valueType == "int16" || valueType == "int32" || valueType == "int64")
                     return ((long)val).ToString(CultureInfo.InvariantCulture);
                 return val.ToString("R", CultureInfo.InvariantCulture);
             }
@@ -556,7 +838,6 @@ namespace AetherSave.Engines
             string procName;
             EnsureProcessSafeToAttach(pid, out procName);
 
-            // Immediately write value once
             WriteMemoryValue(pid, address, valueType, targetValue);
 
             lock (_lock)
@@ -636,16 +917,98 @@ namespace AetherSave.Engines
             }
         }
 
+        /// <summary>
+        /// Saves all active cheats for a game process name to disk for free (unlike WeMod/Wand Pro paywalled "Saved Mods"!).
+        /// </summary>
+        public int SaveCheatsPreset(string processName)
+        {
+            if (string.IsNullOrEmpty(_savedCheatsFilePath) || string.IsNullOrEmpty(processName)) return 0;
+
+            List<ActiveCheatEntry> forGame = new List<ActiveCheatEntry>();
+            lock (_lock)
+            {
+                for (int i = 0; i < _activeCheats.Count; i++)
+                {
+                    if (string.Equals(_activeCheats[i].ProcessName, processName, StringComparison.OrdinalIgnoreCase))
+                        forGame.Add(_activeCheats[i]);
+                }
+            }
+
+            Dictionary<string, object> allSaved = LoadRawSavedCheatsMap();
+            List<object> serializedList = new List<object>();
+            for (int i = 0; i < forGame.Count; i++)
+            {
+                Dictionary<string, object> item = new Dictionary<string, object>();
+                item["label"] = forGame[i].Label;
+                item["addressHex"] = forGame[i].AddressHex;
+                item["valueType"] = forGame[i].ValueType;
+                item["targetValue"] = forGame[i].TargetValue;
+                item["hotkey"] = forGame[i].Hotkey;
+                item["isFrozen"] = forGame[i].IsFrozen;
+                serializedList.Add(item);
+            }
+            allSaved[processName.ToLowerInvariant()] = serializedList;
+            File.WriteAllText(_savedCheatsFilePath, JsonLite.Stringify(allSaved, true), new UTF8Encoding(false));
+            return forGame.Count;
+        }
+
+        public int LoadCheatsPreset(int pid, string processName)
+        {
+            if (string.IsNullOrEmpty(_savedCheatsFilePath) || !File.Exists(_savedCheatsFilePath) || string.IsNullOrEmpty(processName))
+                return 0;
+
+            Dictionary<string, object> allSaved = LoadRawSavedCheatsMap();
+            object listObj;
+            if (!allSaved.TryGetValue(processName.ToLowerInvariant(), out listObj)) return 0;
+            List<object> list = listObj as List<object>;
+            if (list == null || list.Count == 0) return 0;
+
+            int restored = 0;
+            for (int i = 0; i < list.Count; i++)
+            {
+                Dictionary<string, object> d = list[i] as Dictionary<string, object>;
+                if (d == null) continue;
+                string addrHex = d.ContainsKey("addressHex") ? Convert.ToString(d["addressHex"]) : "";
+                if (string.IsNullOrEmpty(addrHex)) continue;
+                long addr = addrHex.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    ? Convert.ToInt64(addrHex.Substring(2), 16)
+                    : Convert.ToInt64(addrHex, 16);
+
+                string lbl = d.ContainsKey("label") ? Convert.ToString(d["label"]) : "Saved Cheat";
+                string vt = d.ContainsKey("valueType") ? Convert.ToString(d["valueType"]) : "int32";
+                string tv = d.ContainsKey("targetValue") ? Convert.ToString(d["targetValue"]) : "999";
+                string hk = d.ContainsKey("hotkey") ? Convert.ToString(d["hotkey"]) : "F1";
+                // Restore as OFF initially so user can verify or press F1-F8 safely in case ASLR shifted dynamic heap addresses
+                AddOrUpdateCheat(pid, lbl, addr, vt, tv, false, hk);
+                restored++;
+            }
+            return restored;
+        }
+
+        private Dictionary<string, object> LoadRawSavedCheatsMap()
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_savedCheatsFilePath) && File.Exists(_savedCheatsFilePath))
+                {
+                    Dictionary<string, object> d = JsonLite.Parse(File.ReadAllText(_savedCheatsFilePath)) as Dictionary<string, object>;
+                    if (d != null) return d;
+                }
+            }
+            catch { }
+            return new Dictionary<string, object>();
+        }
+
         private void BackgroundTrainerLoop()
         {
             while (_running)
             {
                 try
                 {
-                    // 1. Poll Global Hotkeys F1 (0x70) .. F9 (0x78)
-                    for (int k = 0; k < 9; k++)
+                    // 1. Poll Global Hotkeys F1 (0x70) .. F11 (0x7A)
+                    for (int k = 0; k < 11; k++)
                     {
-                        int vk = 0x70 + k; // VK_F1 = 0x70
+                        int vk = 0x70 + k; // VK_F1 = 0x70 .. VK_F11 = 0x7A
                         bool isDown = (GetAsyncKeyState(vk) & 0x8000) != 0;
                         if (isDown && !_keyWasDown[k])
                         {
@@ -690,16 +1053,56 @@ namespace AetherSave.Engines
         {
             if (keyName == "F5" && OnQuickSnapshotHotkey != null)
             {
-                _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F5] Quick Time-Machine Snapshot Created!";
+                _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F5] Quick Time-Machine Snapshot!";
                 PlayCueBeep(true);
                 ThreadPool.QueueUserWorkItem(delegate { try { OnQuickSnapshotHotkey(); } catch { } });
                 return;
             }
             if (keyName == "F9" && OnQuickRestoreHotkey != null)
             {
-                _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F9] Quick Time-Machine Snapshot Restored!";
+                _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F9] Quick Time-Machine Rewind!";
                 PlayCueBeep(false);
                 ThreadPool.QueueUserWorkItem(delegate { try { OnQuickRestoreHotkey(); } catch { } });
+                return;
+            }
+            if (keyName == "F10" && OnToggleOverlayHotkey != null)
+            {
+                _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F10] Toggled In-Game HUD Overlay";
+                PlayCueBeep(true);
+                try { OnToggleOverlayHotkey(); } catch { }
+                return;
+            }
+            if (keyName == "F11")
+            {
+                int targetPid = _tacticalPid > 0 ? _tacticalPid : _currentScanPid;
+                if (targetPid <= 0)
+                {
+                    lock (_lock)
+                    {
+                        if (_activeCheats.Count > 0) targetPid = _activeCheats[0].Pid;
+                    }
+                }
+                if (targetPid > 0)
+                {
+                    try
+                    {
+                        if (_tacticalSpeed < 0.99)
+                        {
+                            SetTacticalSpeed(targetPid, 1.0);
+                            _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F11] Game Speed: 1.0x Normal";
+                            PlayCueBeep(false);
+                        }
+                        else
+                        {
+                            double nextSpd = _preferredSlowSpeed >= 0.99 ? 0.25 : _preferredSlowSpeed;
+                            SetTacticalSpeed(targetPid, nextSpd);
+                            string labelSpd = nextSpd == 0.0 ? "PAUSED" : (nextSpd.ToString("0.##") + "x Bullet-Time");
+                            _lastHotkeyEvent = DateTime.Now.ToString("HH:mm:ss") + " — [F11] Tactical " + labelSpd;
+                            PlayCueBeep(true);
+                        }
+                    }
+                    catch { }
+                }
                 return;
             }
 
@@ -746,7 +1149,7 @@ namespace AetherSave.Engines
                 h.Address = list[i].Address;
                 h.AddressHex = "0x" + list[i].Address.ToString("X");
                 h.ValueType = vType;
-                if (vType == "int32" || vType == "int64")
+                if (vType == "int16" || vType == "int32" || vType == "int64")
                     h.CurrentValue = ((long)list[i].LastNumericValue).ToString(CultureInfo.InvariantCulture);
                 else
                     h.CurrentValue = list[i].LastNumericValue.ToString("R", CultureInfo.InvariantCulture);
@@ -760,6 +1163,8 @@ namespace AetherSave.Engines
         {
             switch ((vType ?? "int32").ToLowerInvariant())
             {
+                case "int16":
+                    return 2;
                 case "int64":
                 case "double":
                     return 8;
@@ -772,6 +1177,7 @@ namespace AetherSave.Engines
         {
             switch ((vType ?? "int32").ToLowerInvariant())
             {
+                case "int16": return BitConverter.ToInt16(buf, 0);
                 case "int64": return BitConverter.ToInt64(buf, 0);
                 case "float": return BitConverter.ToSingle(buf, 0);
                 case "double": return BitConverter.ToDouble(buf, 0);
@@ -783,6 +1189,7 @@ namespace AetherSave.Engines
         {
             switch ((vType ?? "int32").ToLowerInvariant())
             {
+                case "int16": return BitConverter.GetBytes(short.Parse(valStr, CultureInfo.InvariantCulture));
                 case "int64": return BitConverter.GetBytes(long.Parse(valStr, CultureInfo.InvariantCulture));
                 case "float": return BitConverter.GetBytes(float.Parse(valStr, CultureInfo.InvariantCulture));
                 case "double": return BitConverter.GetBytes(double.Parse(valStr, CultureInfo.InvariantCulture));
@@ -793,6 +1200,7 @@ namespace AetherSave.Engines
         public void Dispose()
         {
             _running = false;
+            ForceResumeTacticalTarget();
         }
     }
 }
