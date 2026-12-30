@@ -48,12 +48,6 @@ namespace AetherSave
             if (!Directory.Exists(uiDir))
                 uiDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "UI");
 
-            string samplesDir = Path.Combine(baseDir, "samples");
-            if (!Directory.Exists(samplesDir) || Directory.GetFiles(samplesDir).Length == 0)
-            {
-                try { SelfTestSuite.GenerateDemoSamples(samplesDir); } catch { }
-            }
-
             string appDataVault = Path.Combine(baseDir, "backups");
             string stagingDir = Path.Combine(appDataVault, "_staging");
 
