@@ -881,7 +881,7 @@ namespace AetherSave.Engines
 
         private static void WalkJsonTree(object node, string currentPath, List<SaveField> output, ref int counter)
         {
-            if (node == null || counter > 1500) return;
+            if (node == null || counter > 3500) return;
 
             Dictionary<string, object> dict = node as Dictionary<string, object>;
             if (dict != null)
@@ -898,7 +898,7 @@ namespace AetherSave.Engines
             List<object> arr = node as List<object>;
             if (arr != null)
             {
-                int limit = Math.Min(arr.Count, 64);
+                int limit = Math.Min(arr.Count, 600);
                 for (int i = 0; i < limit; i++)
                 {
                     WalkJsonTree(arr[i], currentPath + "[" + i + "]", output, ref counter);
