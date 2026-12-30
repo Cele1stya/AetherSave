@@ -1,0 +1,48 @@
+name: Build, Verify & Release AetherSave (win-x64)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Compile Native x64 AetherSave.exe
+        shell: pwsh
+        run: ./build.ps1
+
+      - name: Run Automated Multi-Engine & Win64 Memory Self-Tests
+        shell: pwsh
+        run: |
+          ./dist/AetherSave.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Self-test suite failed!" }
+
+      - name: Generate Demo Sandbox Saves & Package Portable ZIP
+        shell: pwsh
+        run: |
+          ./dist/AetherSave.exe --generate-samples
+          Compress-Archive -Path ./dist/* -DestinationPath ./AetherSave-Portable-win-x64.zip -Force
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherSave-Portable-win-x64
+          path: ./AetherSave-Portable-win-x64.zip
+
+      - name: Publish GitHub Release (on Tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ./AetherSave-Portable-win-x64.zip
+          generate_release_notes: true

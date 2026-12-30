@@ -1,0 +1,18 @@
+{
+  "id": "unreal-universal",
+  "title": "Unreal Engine 4 & 5 Universal (.sav)",
+  "developer": "Hundreds of UE4 / UE5 Single-Player Games",
+  "engine": "Unreal Engine 4 / 5 (GVAS)",
+  "modeBadge": "UNIVERSAL GVAS PARSER + LIVE TRAINER",
+  "accentColor": "#00F0FF",
+  "processNames": "",
+  "savePaths": [
+    "%LOCALAPPDATA%"
+  ],
+  "filePattern": "*.sav",
+  "saveFormat": "unreal-gvas",
+  "es3Password": "",
+  "notes": "Automatically parses standard GVAS (.sav) files from Unreal Engine 4 & 5 games and performs surgical in-place binary patching without breaking custom UE structs or GUID trailers.",
+  "binaryFields": [],
+  "trainerPresets": []
+}

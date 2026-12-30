@@ -1,0 +1,57 @@
+{
+  "id": "binary-demo",
+  "title": "Custom Binary Offset Schema (Plugin Demo)",
+  "developer": "Community JSON Plugin Template",
+  "engine": "Fixed-Offset Binary (.bin / .dat)",
+  "modeBadge": "ZERO-CODE JSON PLUGIN",
+  "accentColor": "#10B981",
+  "processNames": "",
+  "savePaths": [],
+  "filePattern": "aot2_binary_schema_demo.bin",
+  "saveFormat": "binary-profile",
+  "es3Password": "",
+  "notes": "Demonstrates how 1 developer can add support for proprietary console/PC binary saves simply by dropping a 20-line JSON file into profiles/ — zero C# coding required!",
+  "binaryFields": [
+    {
+      "id": "regiment_funds",
+      "label": "Regiment Funds",
+      "category": "Economy",
+      "offset": 8,
+      "dataType": "int32",
+      "bigEndian": false,
+      "suggestedMax": 9999999,
+      "quickAdd": 50000
+    },
+    {
+      "id": "wings_freedom",
+      "label": "Wings of Freedom",
+      "category": "Progression",
+      "offset": 12,
+      "dataType": "int32",
+      "bigEndian": false,
+      "suggestedMax": 999,
+      "quickAdd": 50
+    },
+    {
+      "id": "gas_pressure",
+      "label": "ODM Gas Pressure",
+      "category": "Survival",
+      "offset": 16,
+      "dataType": "float",
+      "bigEndian": false,
+      "suggestedMax": 2000,
+      "quickAdd": 250
+    },
+    {
+      "id": "blade_stock",
+      "label": "Reinforced Blade Stock",
+      "category": "Combat & Upgrades",
+      "offset": 20,
+      "dataType": "int32",
+      "bigEndian": false,
+      "suggestedMax": 99,
+      "quickAdd": 10
+    }
+  ],
+  "trainerPresets": []
+}

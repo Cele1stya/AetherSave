@@ -1,0 +1,16 @@
+{
+  "id": "rpgmaker-universal",
+  "title": "RPG Maker MV & MZ Universal",
+  "developer": "1,000+ Indie JRPGs (.rpgsave / .rmmzsave)",
+  "engine": "RPG Maker MV (LZ-String) / MZ (JSON)",
+  "modeBadge": "UNIVERSAL SAVE EDITOR",
+  "accentColor": "#A855F7",
+  "processNames": "Game,nw",
+  "savePaths": [],
+  "filePattern": "*.rpgsave",
+  "saveFormat": "rpgmaker-mv",
+  "es3Password": "",
+  "notes": "Built-in LZ-String Base64 codec unpacks & repacks RPG Maker MV (.rpgsave) and MZ (.rmmzsave) saves — automatically surfacing Party Gold, Actor Levels, HP/MP, EXP, and Inventory.",
+  "binaryFields": [],
+  "trainerPresets": []
+}

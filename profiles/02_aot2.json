@@ -1,0 +1,61 @@
+{
+  "id": "aot2",
+  "title": "Attack on Titan 2 (A.O.T. 2: Final Battle)",
+  "developer": "KOEI TECMO / Omega Force",
+  "engine": "KT Proprietary Engine",
+  "modeBadge": "LIVE MEMORY TRAINER + TIME MACHINE",
+  "accentColor": "#EF4444",
+  "processNames": "AOT2_EU,AOT2_US,AOT2_JP,AOT2_AS,AOT2",
+  "savePaths": [
+    "%USERPROFILE%\\Documents\\KoeiTecmo\\Attack on Titan2_AOT2\\SAVEDATA",
+    "%USERPROFILE%\\Documents\\KoeiTecmo\\Attack on Titan2_AOT2 JP\\SAVEDATA",
+    "%USERPROFILE%\\Documents\\KoeiTecmo\\Attack on Titan2_AOT2 AS\\SAVEDATA"
+  ],
+  "filePattern": "*.dat",
+  "saveFormat": "live-only",
+  "es3Password": "",
+  "notes": "Koei Tecmo enforces strict encrypted checksums on static .dat saves (direct hex edits trigger 'Corrupted Save'). Use AetherSave's Live Memory Trainer while the game is running so the game itself writes a valid checksummed save, plus F5/F9 Time-Machine backups!",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "aot2_funds",
+      "label": "Max Regiment Funds (9,999,999)",
+      "description": "Scan current Regiment Funds (Int32) -> buy 1 item -> Next Scan -> Lock/Set 9,999,999",
+      "category": "Economy",
+      "hotkey": "F1",
+      "valueType": "int32",
+      "defaultValue": "9999999",
+      "hint": "Int32 exact Regiment Funds"
+    },
+    {
+      "id": "aot2_wings",
+      "label": "Max Wings of Freedom (999)",
+      "description": "Scan current Wings of Freedom gauge (Int32) -> earn/spend -> Next Scan -> Set 999",
+      "category": "Progression",
+      "hotkey": "F2",
+      "valueType": "int32",
+      "defaultValue": "999",
+      "hint": "Int32 exact Wings count"
+    },
+    {
+      "id": "aot2_gas",
+      "label": "Infinite ODM Gas Pressure",
+      "description": "Scan ODM Gas in combat (Float/Int32 -> Decreased after boost) -> Freeze with F3",
+      "category": "Combat & Upgrades",
+      "hotkey": "F3",
+      "valueType": "float",
+      "defaultValue": "1000",
+      "hint": "Float -> Decreased Scan after ODM boost"
+    },
+    {
+      "id": "aot2_blades",
+      "label": "Infinite Blade Durability",
+      "description": "Scan Blade durability -> slash Titan -> Decreased Scan -> Freeze with F4",
+      "category": "Combat & Upgrades",
+      "hotkey": "F4",
+      "valueType": "float",
+      "defaultValue": "1000",
+      "hint": "Float -> Decreased Scan after slash"
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "id": "repo",
+  "title": "R.E.P.O.",
+  "developer": "semiwork",
+  "engine": "Unity (Easy Save 3 AES-128)",
+  "modeBadge": "SAVE EDITOR + LIVE TRAINER + PERMADEATH GUARD",
+  "accentColor": "#FF6B00",
+  "processNames": "REPO",
+  "savePaths": [
+    "%USERPROFILE%\\AppData\\LocalLow\\semiwork\\Repo\\saves"
+  ],
+  "filePattern": "*.es3",
+  "saveFormat": "unity-es3",
+  "es3Password": "Why would you want to cheat?... :o It's no fun. :') :'D",
+  "notes": "Auto-decrypts & re-encrypts R.E.P.O. AES-128 Easy Save 3 (.es3) files automatically! Edit Team Haul Currency, Health, Stamina, Strength/Speed/Range upgrades, and enable Time-Machine (F5/F9) to prevent permadeath save wipes.",
+  "binaryFields": [],
+  "trainerPresets": [
+    {
+      "id": "repo_hp",
+      "label": "Infinite Health (Lock 999 HP)",
+      "description": "Scan current HP (Int32, usually 100) -> take small damage -> Next Scan -> Lock at 999",
+      "category": "Survival",
+      "hotkey": "F1",
+      "valueType": "int32",
+      "defaultValue": "999",
+      "hint": "Search Int32 = 100"
+    },
+    {
+      "id": "repo_stamina",
+      "label": "Infinite Stamina (Sprint Forever)",
+      "description": "Scan Max/Current Stamina (Float) while sprinting and freeze at 200",
+      "category": "Survival",
+      "hotkey": "F2",
+      "valueType": "float",
+      "defaultValue": "200",
+      "hint": "Search Float = 40..100"
+    },
+    {
+      "id": "repo_money",
+      "label": "Instant Shop Cash ($999,999)",
+      "description": "Lock shop currency during extraction intermission",
+      "category": "Economy",
+      "hotkey": "F3",
+      "valueType": "int32",
+      "defaultValue": "999999",
+      "hint": "Search Int32 = current cash in thousands"
+    }
+  ]
+}

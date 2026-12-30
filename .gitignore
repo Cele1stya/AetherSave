@@ -1,0 +1,12 @@
+# Local backups, staging & build outputs
+backups/
+dist/
+bin/
+obj/
+samples/*.es3
+samples/*.sav
+samples/*.rpgsave
+samples/*.bin
+*.bak
+*.user
+.vs/
