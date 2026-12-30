@@ -141,76 +141,138 @@ namespace AetherSave.Core
         public static List<Dictionary<string, object>> AutoDiscoverLocalSaves(List<GameProfile> profiles)
         {
             List<Dictionary<string, object>> discovered = new List<Dictionary<string, object>>();
+            HashSet<string> seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. Scan known profile save directories
+            // 1. Scan known game profile save directories (skip overly broad root folders like %LOCALAPPDATA%)
             for (int i = 0; i < profiles.Count; i++)
             {
                 GameProfile p = profiles[i];
                 for (int s = 0; s < p.SavePaths.Count; s++)
                 {
-                    string expanded = Environment.ExpandEnvironmentVariables(p.SavePaths[s]);
+                    string rawTemplate = p.SavePaths[s];
+                    if (string.Equals(rawTemplate.Trim(), "%LOCALAPPDATA%", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string expanded = Environment.ExpandEnvironmentVariables(rawTemplate);
                     if (!Directory.Exists(expanded)) continue;
 
                     string pattern = string.IsNullOrEmpty(p.FilePattern) ? "*.*" : p.FilePattern;
                     try
                     {
                         string[] files = Directory.GetFiles(expanded, pattern, SearchOption.AllDirectories);
-                        for (int f = 0; f < Math.Min(files.Length, 15); f++)
+                        for (int f = 0; f < Math.Min(files.Length, 20); f++)
                         {
                             FileInfo fi = new FileInfo(files[f]);
-                            Dictionary<string, object> hit = new Dictionary<string, object>();
-                            hit["profileId"] = p.Id;
-                            hit["gameTitle"] = p.Title;
-                            hit["engine"] = p.Engine;
-                            hit["filePath"] = fi.FullName;
-                            hit["fileName"] = fi.Name;
-                            hit["folderPath"] = expanded;
-                            hit["lastModified"] = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
-                            hit["sizeBytes"] = fi.Length;
-                            discovered.Add(hit);
+                            if (seenPaths.Contains(fi.FullName)) continue;
+                            seenPaths.Add(fi.FullName);
+
+                            discovered.Add(BuildSaveHitEntry(p.Id, p.Title, p.Engine, fi));
                         }
                     }
                     catch { }
                 }
             }
 
-            // 2. Heuristic scan of %UserProfile%\AppData\LocalLow for any Unity .es3 or .json saves!
+            // 2. Clean heuristic scan of %UserProfile%\AppData\LocalLow for Unity (.es3 / save*.json / *.sav)
             try
             {
                 string localLow = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow");
                 if (Directory.Exists(localLow))
                 {
                     string[] studios = Directory.GetDirectories(localLow);
-                    for (int st = 0; st < Math.Min(studios.Length, 40); st++)
+                    for (int st = 0; st < Math.Min(studios.Length, 60); st++)
                     {
                         string studioName = Path.GetFileName(studios[st]);
-                        if (studioName.StartsWith("Microsoft") || studioName.StartsWith("Unity") || studioName.StartsWith("Mozilla") || studioName.StartsWith("Google") || studioName.StartsWith("Adobe"))
-                            continue;
-                        try
+                        if (IsIgnoredVendorFolder(studioName)) continue;
+
+                        string[] gameDirs;
+                        try { gameDirs = Directory.GetDirectories(studios[st]); } catch { continue; }
+
+                        for (int gd = 0; gd < Math.Min(gameDirs.Length, 10); gd++)
                         {
-                            string[] es3Files = Directory.GetFiles(studios[st], "*.es3", SearchOption.AllDirectories);
-                            for (int f = 0; f < Math.Min(es3Files.Length, 4); f++)
-                            {
-                                FileInfo fi = new FileInfo(es3Files[f]);
-                                Dictionary<string, object> hit = new Dictionary<string, object>();
-                                hit["profileId"] = fi.FullName.IndexOf("semiwork\\Repo", StringComparison.OrdinalIgnoreCase) >= 0 ? "repo" : "unity-es3-universal";
-                                hit["gameTitle"] = studioName + " (Unity ES3)";
-                                hit["engine"] = "Unity (Easy Save 3)";
-                                hit["filePath"] = fi.FullName;
-                                hit["fileName"] = fi.Name;
-                                hit["folderPath"] = fi.DirectoryName;
-                                hit["lastModified"] = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
-                                hit["sizeBytes"] = fi.Length;
-                                discovered.Add(hit);
-                            }
+                            string gameName = Path.GetFileName(gameDirs[gd]);
+                            ScanFolderForCleanSaves(gameDirs[gd], studioName, gameName, seenPaths, discovered);
                         }
-                        catch { }
                     }
                 }
             }
             catch { }
 
+            // Sort newest modified first
+            discovered.Sort(delegate(Dictionary<string, object> a, Dictionary<string, object> b)
+            {
+                string ta = Convert.ToString(a["lastModified"]);
+                string tb = Convert.ToString(b["lastModified"]);
+                return string.CompareOrdinal(tb, ta);
+            });
+
             return discovered;
+        }
+
+        private static void ScanFolderForCleanSaves(
+            string gameDir,
+            string studioName,
+            string gameName,
+            HashSet<string> seenPaths,
+            List<Dictionary<string, object>> discovered)
+        {
+            string[] patterns = new string[] { "*.es3", "*.sav", "*.rpgsave", "*.rmmzsave" };
+            for (int p = 0; p < patterns.Length; p++)
+            {
+                string[] files;
+                try { files = Directory.GetFiles(gameDir, patterns[p], SearchOption.AllDirectories); } catch { continue; }
+                for (int f = 0; f < Math.Min(files.Length, 8); f++)
+                {
+                    FileInfo fi = new FileInfo(files[f]);
+                    if (seenPaths.Contains(fi.FullName)) continue;
+                    // Ignore Unity telemetry / crash / log / cache files
+                    string lowerFull = fi.FullName.ToLowerInvariant();
+                    if (lowerFull.Contains("\\unity\\") || lowerFull.Contains("\\crashes\\") || lowerFull.Contains("\\logs\\"))
+                        continue;
+
+                    seenPaths.Add(fi.FullName);
+                    bool isRepo = lowerFull.Contains("semiwork\\repo");
+                    string profId = isRepo ? "repo" : "";
+                    string title = isRepo ? "R.E.P.O." : (gameName + " (" + studioName + ")");
+                    string engine = fi.Extension.Equals(".es3", StringComparison.OrdinalIgnoreCase) ? "Unity (.es3)" :
+                                    (fi.Extension.Equals(".sav", StringComparison.OrdinalIgnoreCase) ? "Unreal / Binary (.sav)" : "RPG Maker");
+                    discovered.Add(BuildSaveHitEntry(profId, title, engine, fi));
+                }
+            }
+        }
+
+        private static Dictionary<string, object> BuildSaveHitEntry(string profileId, string gameTitle, string engine, FileInfo fi)
+        {
+            string kindBadge = "Save Data";
+            string lowerName = fi.Name.ToLowerInvariant();
+            string lowerFull = fi.FullName.ToLowerInvariant();
+            if (lowerName.Contains("meta") || lowerName.Contains("setting") || lowerName.Contains("config") || lowerName.Contains("option"))
+                kindBadge = "Settings / Kosmetik";
+            else if (lowerFull.Contains("\\saves\\repo_save"))
+                kindBadge = "Save Run Utama";
+
+            Dictionary<string, object> hit = new Dictionary<string, object>();
+            hit["profileId"] = profileId;
+            hit["gameTitle"] = gameTitle;
+            hit["kindBadge"] = kindBadge;
+            hit["engine"] = engine;
+            hit["filePath"] = fi.FullName;
+            hit["fileName"] = fi.Name;
+            hit["folderPath"] = fi.DirectoryName;
+            hit["lastModified"] = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm");
+            hit["sizeBytes"] = fi.Length;
+            return hit;
+        }
+
+        private static bool IsIgnoredVendorFolder(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return true;
+            string[] skip = new string[] { "Microsoft", "Unity", "Mozilla", "Google", "Adobe", "AMD", "NVIDIA", "Intel", "Temp", "webviewdata", "Apple", "Sun" };
+            for (int i = 0; i < skip.Length; i++)
+            {
+                if (name.StartsWith(skip[i], StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
 
         private static string GetStr(Dictionary<string, object> d, string k)
