@@ -25,13 +25,16 @@ jobs:
       - name: Run Automated Multi-Engine & Win64 Memory Self-Tests
         shell: pwsh
         run: |
-          ./dist/AetherSave.exe --self-test
-          if ($LASTEXITCODE -ne 0) { throw "Self-test suite failed!" }
+          $output = & ./dist/AetherSave.exe --self-test | Out-String
+          Write-Host $output
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch "SUMMARY: 5 PASSED, 0 FAILED") {
+            throw "Self-test suite failed!"
+          }
 
       - name: Generate Demo Sandbox Saves & Package Portable ZIP
         shell: pwsh
         run: |
-          ./dist/AetherSave.exe --generate-samples
+          & ./dist/AetherSave.exe --generate-samples | Out-String | Write-Host
           Compress-Archive -Path ./dist/* -DestinationPath ./AetherSave-Portable-win-x64.zip -Force
 
       - name: Upload Build Artifact
