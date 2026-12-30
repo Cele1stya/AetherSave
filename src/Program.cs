@@ -52,9 +52,9 @@ namespace AetherSave
             string stagingDir = Path.Combine(appDataVault, "_staging");
 
             List<GameProfile> profiles = ProfileManager.LoadProfiles(profilesDir);
-            UniversalSaveEngine saveEngine = new UniversalSaveEngine(profiles);
+            UniversalSaveEngine saveEngine = new UniversalSaveEngine(profiles, appDataVault);
             TimeMachineEngine timeMachine = new TimeMachineEngine(appDataVault);
-            GalleryUnlockerEngine galleryEngine = new GalleryUnlockerEngine(timeMachine);
+            GalleryUnlockerEngine galleryEngine = new GalleryUnlockerEngine(timeMachine, saveEngine);
             MemoryTrainerEngine trainerEngine = new MemoryTrainerEngine(profiles, true, appDataVault);
 
             AppDomain.CurrentDomain.ProcessExit += delegate

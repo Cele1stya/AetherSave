@@ -11,3 +11,8 @@ samples/*.bin
 *.bak
 *.user
 .vs/
+
+*.rar
+*.zip
+AetherSave.exe.verify*
+*.aether_tmp

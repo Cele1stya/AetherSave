@@ -356,13 +356,15 @@ namespace AetherSave.Server
                 string gameDir = Environment.ExpandEnvironmentVariables(GetStr(body, "gameFolderPath"));
                 string es3File = Environment.ExpandEnvironmentVariables(GetStr(body, "sampleEs3Path"));
                 string key = _saveEngine.AutoCrackEs3KeyFromGameFolder(gameDir, es3File);
+                string realSaveFolder = UniversalSaveEngine.TryLocateRealUnitySaveFolderFromGameDir(gameDir);
 
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = !string.IsNullOrEmpty(key);
                 res["key"] = key ?? "";
+                res["realSaveFolder"] = realSaveFolder ?? "";
                 res["message"] = !string.IsNullOrEmpty(key)
-                    ? ("Success! Extracted ES3 encryption password: " + key)
-                    : "No matching ES3 key found in that folder.";
+                    ? ("BERHASIL! Password enkripsi .ES3 ditemukan: " + key)
+                    : "Password .ES3 yang cocok tidak ditemukan di folder tersebut (pastikan memilih folder utama tempat .exe game berada).";
                 WriteJsonResponse(ns, 200, res);
                 return;
             }

@@ -63,7 +63,7 @@ namespace AetherSave.Core
                 if (s[i] == '}') { i++; break; }
                 if (s[i] == ',') { i++; continue; }
 
-                string key = ParseString(s, ref i);
+                string key = (s[i] == '"') ? ParseString(s, ref i) : ParseUnquotedKey(s, ref i);
                 SkipWhitespace(s, ref i);
                 if (i >= s.Length || s[i] != ':')
                     throw new FormatException("Expected ':' after key '" + key + "' at position " + i);
@@ -132,6 +132,22 @@ namespace AetherSave.Core
                 }
             }
             throw new FormatException("Unterminated JSON string.");
+        }
+
+        private static string ParseUnquotedKey(string s, ref int i)
+        {
+            // Supports Easy Save 3 unquoted numeric/enum dictionary keys like {0:false,1:true}
+            int start = i;
+            while (i < s.Length)
+            {
+                char c = s[i];
+                if (c == ':' || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '}' || c == ',')
+                    break;
+                i++;
+            }
+            if (i == start)
+                throw new FormatException("Expected object key at position " + i);
+            return s.Substring(start, i - start);
         }
 
         private static object ParseBool(string s, ref int i)

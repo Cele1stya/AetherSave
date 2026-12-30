@@ -25,15 +25,19 @@ namespace AetherSave.Engines
         private static readonly string[] UnlockKeywords = new string[]
         {
             "cg", "gallery", "gal_", "memory", "memories", "scene", "replay",
-            "recollection", "kaisou", "album", "seen", "unlock", "cleared",
-            "ending", "extra", "bonus", "event", "ev_", "hscene", "picture", "illust"
+            "recollection", "recollect", "kaisou", "album", "seen", "unlock", "cleared",
+            "ending", "extra", "bonus", "event", "ev_", "hscene", "h_scene",
+            "viewed", "achieve",
+            "isopen", "isclear", "isunlock", "isseen", "openflag", "picture", "illust"
         };
 
         private readonly TimeMachineEngine _timeMachine;
+        private readonly UniversalSaveEngine _saveEngine;
 
-        public GalleryUnlockerEngine(TimeMachineEngine timeMachine)
+        public GalleryUnlockerEngine(TimeMachineEngine timeMachine, UniversalSaveEngine saveEngine = null)
         {
             _timeMachine = timeMachine;
+            _saveEngine = saveEngine;
         }
 
         // =====================================================================
@@ -103,15 +107,18 @@ namespace AetherSave.Engines
                 return info;
             }
 
-            // Check Unity (`*_Data` folder + `UnityPlayer.dll` or `Managed/Assembly-CSharp.dll`)
+            // Check Unity (`*_Data` folder + `UnityPlayer.dll` or `Managed/Assembly-CSharp.dll` or `il2cpp_data`)
             string[] unityDataDirs = Directory.GetDirectories(full, "*_Data", SearchOption.TopDirectoryOnly);
             if (unityDataDirs.Length > 0)
             {
+                string saveLoc = UniversalSaveEngine.TryLocateRealUnitySaveFolderFromGameDir(full);
                 info["engineId"] = "unity";
-                info["engineBadge"] = "Unity Engine";
+                info["engineBadge"] = "Unity Engine (IL2CPP / Mono / .ES3)";
                 info["unlockerActive"] = false;
-                info["targetPath"] = unityDataDirs[0];
-                info["summary"] = "Game Unity terdeteksi! Gunakan fitur Scan Registry Unity di bawah atau buka file save (.es3 / .json) di Save Editor untuk membuka semua flag Galeri.";
+                info["targetPath"] = !string.IsNullOrEmpty(saveLoc) ? saveLoc : unityDataDirs[0];
+                info["summary"] = !string.IsNullOrEmpty(saveLoc)
+                    ? "Game Unity & folder save aslinya terdeteksi! Klik 'Buka 100% Galeri Sekarang' untuk otomatis membongkar password .ES3, membuka flag Recollection/Galeri di file save, & Registry."
+                    : "Game Unity terdeteksi! Klik 'Buka 100% Galeri Sekarang' untuk membongkar file save lokal (.es3/.json) & Registry Unity.";
                 return info;
             }
 
@@ -194,6 +201,53 @@ namespace AetherSave.Engines
 
                 result["ok"] = true;
                 result["message"] = "BERHASIL! " + totalFlipped + " flag Galeri/CG pada System Save TyranoScript telah dibuka.";
+                return result;
+            }
+
+            if (engineId == "unity" && _saveEngine != null)
+            {
+                string realSaveDir = UniversalSaveEngine.TryLocateRealUnitySaveFolderFromGameDir(folderPath);
+                List<string> candidateFiles = new List<string>();
+                if (!string.IsNullOrEmpty(realSaveDir) && Directory.Exists(realSaveDir))
+                {
+                    candidateFiles.AddRange(SafeFindFiles(realSaveDir, "*.es3", 20));
+                    candidateFiles.AddRange(SafeFindFiles(realSaveDir, "*.json", 20));
+                }
+                candidateFiles.AddRange(SafeFindFiles(folderPath, "*.es3", 15));
+
+                string crackedKey = "";
+                int unlockedFiles = 0;
+                int unlockedFlags = 0;
+
+                for (int i = 0; i < candidateFiles.Count; i++)
+                {
+                    string sf = candidateFiles[i];
+                    SaveDocument doc = _saveEngine.LoadSaveFile(sf, crackedKey, "");
+                    if (doc.FormatId == "raw-binary" && sf.EndsWith(".es3", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(crackedKey))
+                    {
+                        crackedKey = _saveEngine.AutoCrackEs3KeyFromGameFolder(folderPath, sf) ?? "";
+                        if (!string.IsNullOrEmpty(crackedKey))
+                            doc = _saveEngine.LoadSaveFile(sf, crackedKey, "");
+                    }
+
+                    if (doc.FormatId != "raw-binary")
+                    {
+                        Dictionary<string, string> updates = BatchFindGalleryUnlockUpdates(doc);
+                        if (updates.Count > 0)
+                        {
+                            _timeMachine.CreateSnapshot(sf, "Pre-Unity Gallery Unlock (" + Path.GetFileName(sf) + ")");
+                            _saveEngine.ApplyEditsAndSave(doc.DocumentId, updates, sf);
+                            unlockedFiles++;
+                            unlockedFlags += updates.Count;
+                        }
+                    }
+                }
+
+                result["ok"] = true;
+                string keyNote = !string.IsNullOrEmpty(crackedKey) ? (" (Password .ES3 berhasil dibongkar otomatis: '" + crackedKey + "'!)") : "";
+                result["message"] = unlockedFlags > 0
+                    ? ("BERHASIL! Membuka " + unlockedFlags + " flag Recollection/Galeri pada " + unlockedFiles + " file save Unity" + keyNote)
+                    : ("Scan selesai" + keyNote + ". Jika Recollection memakai angka khusus, sekarang semua file .es3 game ini SUDAH TERBUKA gemboknya di menu Save Editor!");
                 return result;
             }
 

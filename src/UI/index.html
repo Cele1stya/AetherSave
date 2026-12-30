@@ -118,6 +118,27 @@
             </div>
           </div>
 
+          <!-- PERINGATAN JIKA FILE DIBUKA LEWAT DRAG & DROP (_staging) -->
+          <div id="stagingWarnBanner" class="tactical-bar hidden" style="border-color:#ef4444;">
+            <div>
+              <div class="tactical-title" style="color:#fca5a5;">&#9888; File Ini Dibuka Lewat Drag &amp; Drop (Salinan Sementara <code>_staging</code>)</div>
+              <div class="tactical-sub">Agar perubahan langsung menimpa save asli di dalam game, buka lewat tab <b>1. Hasil Scan PC</b> atau tombol <b>Pilih File dari Komputer...</b></div>
+            </div>
+          </div>
+
+          <!-- BANNER OTOMATIS MUNCUL JIKA FILE .ES3 MASIH TERKUNCI ENKRIPSI AES -->
+          <div id="es3LockedBanner" class="tactical-bar hidden">
+            <div style="flex:1;min-width:240px;">
+              <div class="tactical-title">&#128274; File Unity Easy Save 3 (<code>.es3</code>) Ini Terkunci Password Enkripsi!</div>
+              <div class="tactical-sub">Klik tombol di kanan lalu pilih <b>Folder Instalasi Game</b> (tempat file <code>.exe</code> game berada). AetherSave otomatis membongkar password IL2CPP / DLL / Assets-nya!</div>
+            </div>
+            <div class="row-gap">
+              <input type="text" id="inpInlineEs3Pass" class="input" style="width:175px;" placeholder="Atau ketik password..." />
+              <button id="btnApplyInlinePass" class="btn btn-secondary">Buka</button>
+              <button id="btnCrackFromBanner" class="btn btn-primary">&#128275; Bongkar dari Folder Game...</button>
+            </div>
+          </div>
+
           <div class="toolbar-row">
             <div class="row-gap">
               <div class="mode-switch">

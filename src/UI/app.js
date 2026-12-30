@@ -264,6 +264,12 @@
     document.getElementById("lblActiveFormat").textContent = doc.formatBadge;
     document.getElementById("lblActiveFilePath").textContent = doc.filePath;
 
+    var isStaging = (doc.filePath || "").toLowerCase().indexOf("_staging") >= 0;
+    document.getElementById("stagingWarnBanner").classList.toggle("hidden", !isStaging);
+
+    var isLockedEs3 = doc.formatId === "raw-binary" && /\.es3$/i.test(doc.fileName || "");
+    document.getElementById("es3LockedBanner").classList.toggle("hidden", !isLockedEs3);
+
     updateEditToolbarCount();
     renderFieldsList();
     openSaveSubView("edit");
@@ -469,23 +475,36 @@
     });
   };
 
-  document.getElementById("btnAutoCrackKey").onclick = function () {
+  function triggerEs3FolderCrack() {
     if (!state.currentDoc) {
       notify("Pilih file .es3 dulu, lalu gunakan tombol ini untuk memilih folder instalasi gamenya.", true);
       return;
     }
     api("/api/save/browse-folder").then(function (f) {
       if (!f.ok || !f.folderPath) return;
+      notify("Sedang membongkar password dari IL2CPP / DLL / Assets game...");
       api("/api/save/crack-es3", { gameFolderPath: f.folderPath, sampleEs3Path: state.currentDoc.filePath }).then(function (c) {
         if (c.ok && c.key) {
           document.getElementById("inputCustomPass").value = c.key;
-          notify("Password ditemukan: " + c.key);
+          document.getElementById("inpInlineEs3Pass").value = c.key;
+          notify("BERHASIL! Password ditemukan: " + c.key + " (disimpan permanen!)");
+          scanLocalSaves();
           openSaveFile(state.currentDoc.filePath, "");
         } else {
-          notify("Password tidak ditemukan di folder tersebut.", true);
+          notify(c.message || "Password tidak ditemukan di folder tersebut.", true);
         }
       });
     });
+  }
+
+  document.getElementById("btnAutoCrackKey").onclick = triggerEs3FolderCrack;
+  document.getElementById("btnCrackFromBanner").onclick = triggerEs3FolderCrack;
+  document.getElementById("btnApplyInlinePass").onclick = function () {
+    if (!state.currentDoc) return;
+    var p = document.getElementById("inpInlineEs3Pass").value.trim();
+    if (!p) { notify("Ketik password atau klik tombol Bongkar dari Folder Game.", true); return; }
+    document.getElementById("inputCustomPass").value = p;
+    openSaveFile(state.currentDoc.filePath, "");
   };
 
   document.getElementById("btnBatchUnlockSave").onclick = function () {
