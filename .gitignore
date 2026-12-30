@@ -3,6 +3,7 @@ backups/
 dist/
 bin/
 obj/
+/AetherSave.exe
 samples/*.es3
 samples/*.sav
 samples/*.rpgsave

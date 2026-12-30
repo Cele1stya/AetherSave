@@ -11,30 +11,39 @@ if (-not (Test-Path $csc)) {
 $outExe = Join-Path $dist "AetherSave.exe"
 $sources = Get-ChildItem -Path (Join-Path $root "src") -Filter "*.cs" -Recurse | ForEach-Object { $_.FullName }
 
-Write-Host "[AetherSave] Compiling native x64 executable -> $outExe ..." -ForegroundColor Cyan
+# Embed all UI assets and built-in game profiles directly inside AetherSave.exe for true 1-file portability!
+$resArgs = @()
+Get-ChildItem -Path (Join-Path $root "src\UI") -File | ForEach-Object {
+    $resArgs += "/resource:$($_.FullName),UI.$($_.Name)"
+}
+Get-ChildItem -Path (Join-Path $root "profiles") -Filter "*.json" | ForEach-Object {
+    $resArgs += "/resource:$($_.FullName),Profile.$($_.Name)"
+}
 
-& $csc `
-    /nologo `
-    /target:winexe `
-    /platform:x64 `
-    /optimize+ `
-    "/out:$outExe" `
-    /r:System.dll `
-    /r:System.Core.dll `
-    /r:System.Xml.dll `
-    /r:System.Drawing.dll `
-    /r:System.Windows.Forms.dll `
-    /r:System.IO.Compression.dll `
-    /r:System.IO.Compression.FileSystem.dll `
-    $sources
+Write-Host "[AetherSave] Compiling standalone single-file x64 executable -> $outExe ..." -ForegroundColor Cyan
+
+$compilerArgs = @(
+    "/nologo",
+    "/target:winexe",
+    "/platform:x64",
+    "/optimize+",
+    "/out:$outExe",
+    "/r:System.dll",
+    "/r:System.Core.dll",
+    "/r:System.Xml.dll",
+    "/r:System.Drawing.dll",
+    "/r:System.Windows.Forms.dll",
+    "/r:System.IO.Compression.dll",
+    "/r:System.IO.Compression.FileSystem.dll"
+) + $resArgs + $sources
+
+& $csc $compilerArgs
 
 if ($LASTEXITCODE -ne 0) {
     throw "Compilation failed with exit code $LASTEXITCODE"
 }
 
-# Copy runtime assets next to dist/AetherSave.exe for standalone portable distribution
-Copy-Item -Path (Join-Path $root "profiles") -Destination (Join-Path $dist "profiles") -Recurse -Force
-New-Item -ItemType Directory -Force -Path (Join-Path $dist "src") | Out-Null
-Copy-Item -Path (Join-Path $root "src\UI") -Destination (Join-Path $dist "src\UI") -Recurse -Force
+# Also copy single-file AetherSave.exe to project root for instant 1-click launch
+Copy-Item -Path $outExe -Destination (Join-Path $root "AetherSave.exe") -Force
 
-Write-Host "[AetherSave] Build succeeded! Binary size: $((Get-Item $outExe).Length) bytes" -ForegroundColor Green
+Write-Host "[AetherSave] Single-file build succeeded! Size: $((Get-Item $outExe).Length) bytes" -ForegroundColor Green

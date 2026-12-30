@@ -187,16 +187,8 @@ namespace AetherSave.Server
         {
             string rel = Uri.UnescapeDataString(urlPath.TrimStart('/'));
             if (string.IsNullOrEmpty(rel)) rel = "index.html";
-            rel = rel.Replace('/', Path.DirectorySeparatorChar);
-            string full = Path.GetFullPath(Path.Combine(_uiRoot, rel));
 
-            if (!full.StartsWith(Path.GetFullPath(_uiRoot), StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
-            {
-                WriteHttpResponse(ns, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"));
-                return;
-            }
-
-            string ext = Path.GetExtension(full).ToLowerInvariant();
+            string ext = Path.GetExtension(rel).ToLowerInvariant();
             string contentType = "application/octet-stream";
             if (ext == ".html") contentType = "text/html; charset=utf-8";
             else if (ext == ".css") contentType = "text/css; charset=utf-8";
@@ -204,8 +196,34 @@ namespace AetherSave.Server
             else if (ext == ".svg") contentType = "image/svg+xml";
             else if (ext == ".json") contentType = "application/json; charset=utf-8";
 
-            byte[] bytes = File.ReadAllBytes(full);
-            WriteHttpResponse(ns, 200, contentType, bytes);
+            // 1. Check physical UI directory override if present
+            if (!string.IsNullOrEmpty(_uiRoot) && Directory.Exists(_uiRoot))
+            {
+                string diskRel = rel.Replace('/', Path.DirectorySeparatorChar);
+                string full = Path.GetFullPath(Path.Combine(_uiRoot, diskRel));
+                if (full.StartsWith(Path.GetFullPath(_uiRoot), StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                {
+                    WriteHttpResponse(ns, 200, contentType, File.ReadAllBytes(full));
+                    return;
+                }
+            }
+
+            // 2. Fallback to embedded single-file .exe UI resource!
+            string resKey = "UI." + rel.Replace('/', '.').Replace('\\', '.');
+            using (Stream resStream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(resKey))
+            {
+                if (resStream != null)
+                {
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        resStream.CopyTo(ms);
+                        WriteHttpResponse(ns, 200, contentType, ms.ToArray());
+                        return;
+                    }
+                }
+            }
+
+            WriteHttpResponse(ns, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Not Found"));
         }
 
         private void HandleApi(NetworkStream ns, string path, string bodyText)

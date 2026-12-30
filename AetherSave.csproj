@@ -18,7 +18,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="profiles\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="src\UI\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="src\UI\index.html" LogicalName="UI.index.html" />
+    <EmbeddedResource Include="src\UI\styles.css" LogicalName="UI.styles.css" />
+    <EmbeddedResource Include="src\UI\app.js" LogicalName="UI.app.js" />
+    <EmbeddedResource Include="src\UI\logo.svg" LogicalName="UI.logo.svg" />
+    <EmbeddedResource Include="profiles\01_repo.json" LogicalName="Profile.01_repo.json" />
+    <EmbeddedResource Include="profiles\02_aot2.json" LogicalName="Profile.02_aot2.json" />
+    <EmbeddedResource Include="profiles\03_unreal_universal.json" LogicalName="Profile.03_unreal_universal.json" />
+    <EmbeddedResource Include="profiles\04_rpgmaker_universal.json" LogicalName="Profile.04_rpgmaker_universal.json" />
+    <EmbeddedResource Include="profiles\05_binary_demo.json" LogicalName="Profile.05_binary_demo.json" />
   </ItemGroup>
 </Project>

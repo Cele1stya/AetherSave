@@ -52,14 +52,14 @@ AetherSave is built strictly for **offline, single-player, and local mod-friendl
 Every Windows 10 & Windows 11 PC can compile and run **AetherSave** out of the box—no Visual Studio, Node.js, or Python installation needed:
 
 ```powershell
-# 1. Compile dist\AetherSave.exe (~86 KB native x64 binary)
+# 1. Compile standalone single-file AetherSave.exe (~150 KB native x64 binary)
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 # 2. (Optional) Run the 5-engine automated verification suite
-.\dist\AetherSave.exe --self-test
+.\AetherSave.exe --self-test
 
 # 3. Launch AetherSave Studio Desktop Window + System Tray Hotkey Engine
-.\Launch-AetherSave.bat
+.\AetherSave.exe
 ```
 
 ---
@@ -90,7 +90,7 @@ Drop a 20-line JSON file into [`profiles/`](profiles/) to add custom save locati
 <summary><strong>Panduan Singkat (Bahasa Indonesia)</strong></summary>
 
 ### Cara Pakai AetherSave Studio
-1. Klik dua kali **`Launch-AetherSave.bat`** (atau `dist\AetherSave.exe`). Aplikasi akan membuka jendela desktop modern dan ikon *System Tray* di pojok kanan bawah Windows.
+1. Klik dua kali **`AetherSave.exe`** (cukup 1 file `.exe` portabel, seluruh UI & profil game sudah menyatu di dalamnya!). Aplikasi akan membuka jendela desktop modern dan ikon *System Tray* di pojok kanan bawah Windows.
 2. **Featured Game Hub:** Klik *Edit Save* pada save game yang otomatis terdeteksi di PC kamu (termasuk file latihan di folder `samples/`), atau pilih profil game seperti **R.E.P.O.** dan **Attack on Titan 2**.
 3. **Universal Save Studio:** Ubah uang, darah, stamina, atau level lewat kartu *Smart Trainer* (`[MAX]`), lalu klik **Save & Auto-Backup** (otomatis mencadangkan file asli dengan verifikasi SHA-256).
 4. **Live Memory Trainer:** Buka game offline kamu, pilih proses `.exe` gamenya, lakukan *First Scan* -> *Next Scan*, lalu kunci nilainya (*Freeze*) ke tombol **`F1`–`F8`**!

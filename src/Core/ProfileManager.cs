@@ -1,97 +1,141 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using AetherSave.Core;
 
 namespace AetherSave.Core
 {
     /// <summary>
-    /// Loads community-extensible JSON game schemas from profiles/*.json and auto-discovers installed game saves on the PC.
+    /// Loads embedded built-in JSON game schemas AND community-extensible external profiles/*.json,
+    /// plus auto-discovers installed game saves on the PC.
     /// </summary>
     public static class ProfileManager
     {
         public static List<GameProfile> LoadProfiles(string profilesDir)
         {
-            List<GameProfile> list = new List<GameProfile>();
-            if (!Directory.Exists(profilesDir)) return list;
+            Dictionary<string, GameProfile> byId = new Dictionary<string, GameProfile>(StringComparer.OrdinalIgnoreCase);
+            List<string> order = new List<string>();
 
-            string[] files = Directory.GetFiles(profilesDir, "*.json");
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-
-            for (int i = 0; i < files.Length; i++)
+            // 1. Load built-in embedded profiles from single-file AetherSave.exe resources
+            try
             {
-                try
+                Assembly asm = Assembly.GetExecutingAssembly();
+                string[] resNames = asm.GetManifestResourceNames();
+                Array.Sort(resNames, StringComparer.OrdinalIgnoreCase);
+                for (int r = 0; r < resNames.Length; r++)
                 {
-                    Dictionary<string, object> d = JsonLite.Parse(File.ReadAllText(files[i])) as Dictionary<string, object>;
-                    if (d == null) continue;
-
-                    GameProfile p = new GameProfile();
-                    p.Id = GetStr(d, "id");
-                    p.Title = GetStr(d, "title");
-                    p.Developer = GetStr(d, "developer");
-                    p.Engine = GetStr(d, "engine");
-                    p.ModeBadge = GetStr(d, "modeBadge");
-                    p.AccentColor = GetStr(d, "accentColor");
-                    p.ProcessNames = GetStr(d, "processNames");
-                    p.FilePattern = GetStr(d, "filePattern");
-                    p.SaveFormat = GetStr(d, "saveFormat");
-                    p.Es3Password = GetStr(d, "es3Password");
-                    p.Notes = GetStr(d, "notes");
-
-                    List<object> sp = GetList(d, "savePaths");
-                    if (sp != null)
+                    if (!resNames[r].StartsWith("Profile.", StringComparison.OrdinalIgnoreCase)) continue;
+                    using (Stream s = asm.GetManifestResourceStream(resNames[r]))
                     {
-                        for (int s = 0; s < sp.Count; s++)
-                            p.SavePaths.Add(Convert.ToString(sp[s]));
-                    }
-
-                    List<object> bfList = GetList(d, "binaryFields");
-                    if (bfList != null)
-                    {
-                        for (int b = 0; b < bfList.Count; b++)
+                        if (s == null) continue;
+                        using (StreamReader sr = new StreamReader(s))
                         {
-                            Dictionary<string, object> bd = bfList[b] as Dictionary<string, object>;
-                            if (bd == null) continue;
-                            BinaryFieldSpec spec = new BinaryFieldSpec();
-                            spec.Id = GetStr(bd, "id");
-                            spec.Label = GetStr(bd, "label");
-                            spec.Category = GetStr(bd, "category");
-                            spec.Offset = GetLong(bd, "offset");
-                            spec.DataType = GetStr(bd, "dataType");
-                            spec.BigEndian = GetBool(bd, "bigEndian");
-                            spec.SuggestedMax = GetLong(bd, "suggestedMax");
-                            spec.QuickAdd = GetLong(bd, "quickAdd");
-                            p.BinaryFields.Add(spec);
+                            GameProfile ep = ParseProfileJson(sr.ReadToEnd());
+                            if (ep != null && !string.IsNullOrEmpty(ep.Id))
+                            {
+                                if (!byId.ContainsKey(ep.Id)) order.Add(ep.Id);
+                                byId[ep.Id] = ep;
+                            }
                         }
                     }
-
-                    List<object> tpList = GetList(d, "trainerPresets");
-                    if (tpList != null)
-                    {
-                        for (int t = 0; t < tpList.Count; t++)
-                        {
-                            Dictionary<string, object> td = tpList[t] as Dictionary<string, object>;
-                            if (td == null) continue;
-                            TrainerPresetSpec tp = new TrainerPresetSpec();
-                            tp.Id = GetStr(td, "id");
-                            tp.Label = GetStr(td, "label");
-                            tp.Description = GetStr(td, "description");
-                            tp.Category = GetStr(td, "category");
-                            tp.Hotkey = GetStr(td, "hotkey");
-                            tp.ValueType = GetStr(td, "valueType");
-                            tp.DefaultValue = GetStr(td, "defaultValue");
-                            tp.AobPattern = GetStr(td, "aobPattern");
-                            tp.Hint = GetStr(td, "hint");
-                            p.TrainerPresets.Add(tp);
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(p.Id))
-                        list.Add(p);
                 }
-                catch { }
             }
+            catch { }
+
+            // 2. Load/override with external profiles/*.json folder if present next to the exe
+            if (!string.IsNullOrEmpty(profilesDir) && Directory.Exists(profilesDir))
+            {
+                string[] files = Directory.GetFiles(profilesDir, "*.json");
+                Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < files.Length; i++)
+                {
+                    try
+                    {
+                        GameProfile p = ParseProfileJson(File.ReadAllText(files[i]));
+                        if (p != null && !string.IsNullOrEmpty(p.Id))
+                        {
+                            if (!byId.ContainsKey(p.Id)) order.Add(p.Id);
+                            byId[p.Id] = p;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            List<GameProfile> list = new List<GameProfile>();
+            for (int i = 0; i < order.Count; i++)
+                list.Add(byId[order[i]]);
             return list;
+        }
+
+        private static GameProfile ParseProfileJson(string jsonText)
+        {
+            Dictionary<string, object> d = JsonLite.Parse(jsonText) as Dictionary<string, object>;
+            if (d == null) return null;
+
+            GameProfile p = new GameProfile();
+            p.Id = GetStr(d, "id");
+            p.Title = GetStr(d, "title");
+            p.Developer = GetStr(d, "developer");
+            p.Engine = GetStr(d, "engine");
+            p.ModeBadge = GetStr(d, "modeBadge");
+            p.AccentColor = GetStr(d, "accentColor");
+            p.ProcessNames = GetStr(d, "processNames");
+            p.FilePattern = GetStr(d, "filePattern");
+            p.SaveFormat = GetStr(d, "saveFormat");
+            p.Es3Password = GetStr(d, "es3Password");
+            p.Notes = GetStr(d, "notes");
+
+            List<object> sp = GetList(d, "savePaths");
+            if (sp != null)
+            {
+                for (int s = 0; s < sp.Count; s++)
+                    p.SavePaths.Add(Convert.ToString(sp[s]));
+            }
+
+            List<object> bfList = GetList(d, "binaryFields");
+            if (bfList != null)
+            {
+                for (int b = 0; b < bfList.Count; b++)
+                {
+                    Dictionary<string, object> bd = bfList[b] as Dictionary<string, object>;
+                    if (bd == null) continue;
+                    BinaryFieldSpec spec = new BinaryFieldSpec();
+                    spec.Id = GetStr(bd, "id");
+                    spec.Label = GetStr(bd, "label");
+                    spec.Category = GetStr(bd, "category");
+                    spec.Offset = GetLong(bd, "offset");
+                    spec.DataType = GetStr(bd, "dataType");
+                    spec.BigEndian = GetBool(bd, "bigEndian");
+                    spec.SuggestedMax = GetLong(bd, "suggestedMax");
+                    spec.QuickAdd = GetLong(bd, "quickAdd");
+                    p.BinaryFields.Add(spec);
+                }
+            }
+
+            List<object> tpList = GetList(d, "trainerPresets");
+            if (tpList != null)
+            {
+                for (int t = 0; t < tpList.Count; t++)
+                {
+                    Dictionary<string, object> td = tpList[t] as Dictionary<string, object>;
+                    if (td == null) continue;
+                    TrainerPresetSpec tp = new TrainerPresetSpec();
+                    tp.Id = GetStr(td, "id");
+                    tp.Label = GetStr(td, "label");
+                    tp.Description = GetStr(td, "description");
+                    tp.Category = GetStr(td, "category");
+                    tp.Hotkey = GetStr(td, "hotkey");
+                    tp.ValueType = GetStr(td, "valueType");
+                    tp.DefaultValue = GetStr(td, "defaultValue");
+                    tp.AobPattern = GetStr(td, "aobPattern");
+                    tp.Hint = GetStr(td, "hint");
+                    p.TrainerPresets.Add(tp);
+                }
+            }
+
+            return p;
         }
 
         public static List<Dictionary<string, object>> AutoDiscoverLocalSaves(List<GameProfile> profiles)
