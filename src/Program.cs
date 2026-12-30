@@ -54,6 +54,7 @@ namespace AetherSave
             List<GameProfile> profiles = ProfileManager.LoadProfiles(profilesDir);
             UniversalSaveEngine saveEngine = new UniversalSaveEngine(profiles);
             TimeMachineEngine timeMachine = new TimeMachineEngine(appDataVault);
+            GalleryUnlockerEngine galleryEngine = new GalleryUnlockerEngine(timeMachine);
             MemoryTrainerEngine trainerEngine = new MemoryTrainerEngine(profiles, true);
 
             // Wire global in-game F5 / F9 Time-Machine hotkeys
@@ -74,7 +75,7 @@ namespace AetherSave
             if (headlessPort > 0)
             {
                 System.Threading.ManualResetEvent quitEvent = new System.Threading.ManualResetEvent(false);
-                using (AetherServer headlessServer = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine))
+                using (AetherServer headlessServer = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine, galleryEngine))
                 {
                     headlessServer.OnShutdownRequested = delegate { quitEvent.Set(); };
                     headlessServer.Start();
@@ -85,7 +86,7 @@ namespace AetherSave
                 return 0;
             }
 
-            using (AetherServer server = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine))
+            using (AetherServer server = new AetherServer(port, uiDir, stagingDir, profiles, saveEngine, trainerEngine, timeMachine, galleryEngine))
             using (NotifyIcon tray = new NotifyIcon())
             {
                 server.Start();
