@@ -25,6 +25,10 @@
           <span class="menu-ico">&#128194;</span>
           <span>Save Editor</span>
         </button>
+        <button class="menu-item" data-main="gallery">
+          <span class="menu-ico">&#128275;</span>
+          <span>Buka Galeri &amp; CG</span>
+        </button>
         <button class="menu-item" data-main="trainer">
           <span class="menu-ico">&#9889;</span>
           <span>Live Trainer</span>
@@ -112,14 +116,71 @@
           </div>
 
           <div class="toolbar-row">
-            <div class="mode-switch">
-              <button id="btnModeSmart" class="mode-btn active">Stat Penting</button>
-              <button id="btnModeAll" class="mode-btn">Semua Data</button>
+            <div class="row-gap">
+              <div class="mode-switch">
+                <button id="btnModeSmart" class="mode-btn active">Stat Penting</button>
+                <button id="btnModeAll" class="mode-btn">Semua Data</button>
+              </div>
+              <button id="btnBatchUnlockSave" class="btn btn-secondary" title="Otomatis centang semua variabel CG, Galeri, Memory, Unlock, dan Switch di file ini">&#128275; Buka Semua Flag Galeri/CG</button>
             </div>
-            <input type="text" id="inputSearchField" class="input search-input" placeholder="Cari nama stat (contoh: money, health, color)..." />
+            <input type="text" id="inputSearchField" class="input search-input" placeholder="Cari nama stat (contoh: money, health, cg)..." />
           </div>
 
           <div id="fieldsEditorContainer" class="fields-list"></div>
+        </div>
+      </section>
+
+      <!-- =========================================================
+           MENU BARU: BUKA GALERI, CG & MEMORY (VISUAL NOVEL / RPG)
+           ========================================================= -->
+      <section id="main-gallery" class="main-page">
+        <div class="page-head">
+          <div>
+            <h1>Buka Galeri, CG &amp; Memory</h1>
+            <p class="page-desc">Buka seluruh gambar CG, Recollection / Memory Room, dan Scene Replay tanpa harus menamatkan game.</p>
+          </div>
+        </div>
+
+        <!-- KOTAK 1: PILIH FOLDER INSTALASI GAME (OTOMATIS DETEKSI REN'PY / RPG MAKER / TYRANOSCRIPT) -->
+        <div class="panel-card" style="margin-bottom: 18px;">
+          <h3>1. Buka Galeri dari Folder Game (Ren'Py, RPG Maker MV/MZ, TyranoScript)</h3>
+          <p class="panel-sub">Pilih folder utama tempat file <code>.exe</code> game tersebut berada. AetherSave akan mendeteksi jenis gamenya dan membuka file Galeri Global secara otomatis (dengan backup aman).</p>
+
+          <div class="row-gap" style="margin-bottom: 14px;">
+            <input type="text" id="inpGalleryFolder" class="input" placeholder="Contoh: D:\Games\NamaGameVisualNovel" />
+            <button id="btnBrowseGalleryFolder" class="btn btn-secondary">Pilih Folder Game...</button>
+            <button id="btnCheckGalleryFolder" class="btn btn-primary">Cek Game</button>
+          </div>
+
+          <div id="galleryInspectCard" class="active-file-bar hidden" style="margin-bottom: 0;">
+            <div class="active-file-info">
+              <div class="active-file-title">
+                <strong id="lblGalGameName">-</strong>
+                <span id="lblGalEngine" class="tag tag-green">-</span>
+              </div>
+              <div id="lblGalSummary" class="page-desc" style="font-size: 12.5px; margin: 4px 0;">-</div>
+              <div id="lblGalTarget" class="path-text">-</div>
+            </div>
+            <div class="row-gap">
+              <button id="btnRemoveRenpyUnlock" class="btn btn-secondary hidden">Lepas Pembuka</button>
+              <button id="btnRunFolderUnlock" class="btn btn-success">&#128275; Buka 100% Galeri Sekarang</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- KOTAK 2: GAME UNITY DI WINDOWS REGISTRY (PLAYERPREFS) -->
+        <div class="panel-card">
+          <div class="row-between" style="margin-bottom: 8px;">
+            <div>
+              <h3>2. Game Unity (Pembuka Galeri PlayerPrefs Windows)</h3>
+              <p class="panel-sub" style="margin-bottom: 0;">Banyak game Unity menyimpan status buka CG / Stage / Memory di Windows Registry. Klik Scan untuk melihat game Unity di PC kamu.</p>
+            </div>
+            <button id="btnScanUnityReg" class="btn btn-secondary">&#128269; Scan Game Unity</button>
+          </div>
+
+          <div id="unityRegistryList" class="scan-groups" style="margin-top: 12px;">
+            <div class="empty-note">Klik <b>Scan Game Unity</b> di kanan atas untuk mencari data galeri game Unity di PC kamu.</div>
+          </div>
         </div>
       </section>
 
