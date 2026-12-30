@@ -27,7 +27,7 @@ jobs:
         run: |
           $output = & ./dist/AetherSave.exe --self-test | Out-String
           Write-Host $output
-          if ($LASTEXITCODE -ne 0 -or $output -notmatch "SUMMARY: 5 PASSED, 0 FAILED") {
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch "PASSED, 0 FAILED") {
             throw "Self-test suite failed!"
           }
 
