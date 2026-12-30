@@ -1,325 +1,270 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AetherSave Studio — Universal Save Editor &amp; Live Trainer</title>
+  <title>AetherSave</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <div class="bg-orb orb-cyan"></div>
-  <div class="bg-orb orb-violet"></div>
-
-  <div class="app-shell">
-    <!-- SIDEBAR -->
+  <div class="app-layout">
+    <!-- SIDEBAR SIMPEL (3 MENU UTAMA) -->
     <aside class="sidebar">
       <div class="brand">
-        <img src="/logo.svg" alt="AetherSave" class="brand-logo" />
+        <img src="/logo.svg" alt="AetherSave" class="brand-icon" />
         <div>
-          <div class="brand-title">AETHERSAVE</div>
-          <div class="brand-sub">UNIVERSAL SAVE &amp; TRAINER</div>
+          <div class="brand-name">AetherSave</div>
+          <div class="brand-tag">Save Editor &amp; Trainer</div>
         </div>
       </div>
 
-      <nav class="nav-list">
-        <button class="nav-btn active" data-tab="hub">
-          <span class="nav-icon">&#9889;</span>
-          <span>Featured Game Hub</span>
+      <div class="menu-label">MENU UTAMA</div>
+      <nav class="menu-nav">
+        <button class="menu-item active" data-main="save">
+          <span class="menu-ico">&#128194;</span>
+          <span>Save Editor</span>
         </button>
-        <button class="nav-btn" data-tab="editor">
-          <span class="nav-icon">&#9881;</span>
-          <span>Universal Save Studio</span>
-          <span id="badgeDirty" class="nav-pill hidden">EDITED</span>
+        <button class="menu-item" data-main="trainer">
+          <span class="menu-ico">&#9889;</span>
+          <span>Live Trainer</span>
+          <span id="navCheatCount" class="badge hidden">0</span>
         </button>
-        <button class="nav-btn" data-tab="trainer">
-          <span class="nav-icon">&#127918;</span>
-          <span>Live Memory Trainer</span>
-          <span id="badgeCheats" class="nav-pill cyan hidden">0</span>
-        </button>
-        <button class="nav-btn" data-tab="timemachine">
-          <span class="nav-icon">&#9201;</span>
-          <span>Time-Machine Vault</span>
-          <span id="badgeSnaps" class="nav-pill violet">0</span>
+        <button class="menu-item" data-main="backup">
+          <span class="menu-ico">&#8634;</span>
+          <span>Backup (F5 / F9)</span>
         </button>
       </nav>
 
-      <div class="sidebar-card">
-        <div class="shield-row">
-          <span class="dot-online"></span>
-          <strong>Ethical Anti-Cheat Shield</strong>
-        </div>
-        <p class="sidebar-hint">
-          Strictly offline, single-player &amp; mod-friendly local saves. Automatically blocks EAC, BattlEye &amp; Vanguard processes.
-        </p>
+      <div class="sidebar-spacer"></div>
+
+      <div class="shortcut-box">
+        <div class="shortcut-title">TOMBOL DALAM GAME</div>
+        <div class="shortcut-line"><span>Aktifkan Cheat</span> <kbd>F1</kbd>–<kbd>F4</kbd></div>
+        <div class="shortcut-line"><span>Simpan Cepat</span> <kbd>F5</kbd></div>
+        <div class="shortcut-line"><span>Kembalikan Save</span> <kbd>F9</kbd></div>
+        <div id="hotkeyStatus" class="hotkey-status">Siap digunakan</div>
       </div>
 
-      <div class="hotkey-legend">
-        <div class="legend-title">GLOBAL IN-GAME HOTKEYS</div>
-        <div class="legend-row"><kbd>F1</kbd>–<kbd>F4</kbd> <span>Toggle Trainer Locks</span></div>
-        <div class="legend-row"><kbd>F5</kbd> <span>Quick Snapshot Save</span></div>
-        <div class="legend-row"><kbd>F9</kbd> <span>Instant Time Rewind</span></div>
-      </div>
-
-      <button id="btnShutdown" class="btn-power" title="Stop background hotkey engine and exit AetherSave">
-        &#9211; Power Off Engine
-      </button>
+      <button id="btnExitApp" class="btn-exit">Keluar Aplikasi</button>
     </aside>
 
-    <!-- MAIN WORKSPACE -->
-    <main class="workspace">
-      <!-- TOP TELEMETRY BAR -->
-      <header class="topbar">
-        <div class="telemetry-chips">
-          <span class="chip chip-cyan">6 Engine Adapters Ready</span>
-          <span class="chip chip-emerald">Win64 Memory Scanner Armed</span>
-          <span id="hotkeyTicker" class="chip chip-violet">Ready — Waiting for In-Game Hotkeys (F1–F9)</span>
-        </div>
-        <div class="topbar-actions">
-          <button id="btnQuickScanPc" class="btn btn-ghost">&#128269; Scan Local PC Saves</button>
-          <button id="btnOpenFileQuick" class="btn btn-primary">&#128194; Open Any Save File</button>
-        </div>
-      </header>
+    <!-- KONTEN UTAMA -->
+    <main class="content">
 
-      <!-- TAB 1: FEATURED GAME HUB -->
-      <section id="tab-hub" class="tab-panel active">
-        <div class="hero-banner">
-          <div class="hero-text">
-            <span class="eyebrow">ONE ENGINE &bull; THOUSANDS OF GAMES</span>
-            <h1>Universal Save Editor + Live Memory Trainer</h1>
-            <p>
-              Decrypt <strong>Unity Easy Save 3 (.es3)</strong> like <em>R.E.P.O.</em>, patch <strong>Unreal Engine 4/5 (GVAS .sav)</strong>,
-              unpack <strong>RPG Maker MV/MZ</strong>, freeze live memory values in checksummed games like <em>Attack on Titan 2</em>,
-              and rewind permadeath with <strong>Time-Machine (F5/F9)</strong>.
-            </p>
+      <!-- =========================================================
+           MENU 1: SAVE EDITOR (PER SUB-MENU, TIDAK NUMPUK!)
+           ========================================================= -->
+      <section id="main-save" class="main-page active">
+        <div class="page-head">
+          <div>
+            <h1>Save Editor</h1>
+            <p class="page-desc">Pilih file save dari hasil scan otomatis di PC kamu, atau tarik file save secara manual.</p>
           </div>
-          <div class="hero-stats">
-            <div class="stat-box">
-              <div class="stat-num">AES-128</div>
-              <div class="stat-lbl">Auto ES3 Decryptor</div>
+        </div>
+
+        <!-- Sub-Menu Tabs -->
+        <div class="subtabs">
+          <button class="subtab active" data-saveview="scan">1. Hasil Scan PC</button>
+          <button class="subtab" data-saveview="manual">2. Drag / Pilih File Manual</button>
+          <button id="tabEditSaveBtn" class="subtab" data-saveview="edit" disabled>3. Edit Isi Save</button>
+        </div>
+
+        <!-- SUB-VIEW 1A: HASIL SCAN PC -->
+        <div id="saveview-scan" class="subview active">
+          <div class="toolbar-row">
+            <div id="gameFilterBar" class="filter-pills"></div>
+            <button id="btnRescanSaves" class="btn btn-secondary">&#8635; Scan Ulang PC</button>
+          </div>
+          <div id="scanResultsContainer" class="scan-groups"></div>
+        </div>
+
+        <!-- SUB-VIEW 1B: DRAG / PILIH FILE MANUAL -->
+        <div id="saveview-manual" class="subview">
+          <div id="dropArea" class="drop-area">
+            <div class="drop-icon">&#128229;</div>
+            <h3>Tarik &amp; Lepas File Save ke Sini</h3>
+            <p>Mendukung Unity (<code>.es3</code>), Unreal Engine (<code>.sav</code>), RPG Maker (<code>.rpgsave</code> / <code>.rmmzsave</code>), JSON, XML, dan INI.</p>
+            <button id="btnPickFileManual" class="btn btn-primary" style="margin-top: 14px;">Pilih File dari Komputer...</button>
+          </div>
+
+          <details class="advanced-box">
+            <summary>Opsi Tambahan (Khusus game Unity ber-password khusus)</summary>
+            <div class="advanced-body">
+              <input type="text" id="inputCustomPass" class="input" placeholder="Kosongkan untuk R.E.P.O. (sudah otomatis)" />
+              <button id="btnAutoCrackKey" class="btn btn-secondary">Cari Password dari Folder Game</button>
             </div>
-            <div class="stat-box">
-              <div class="stat-num">GVAS</div>
-              <div class="stat-lbl">UE4 / UE5 Patcher</div>
+          </details>
+        </div>
+
+        <!-- SUB-VIEW 1C: EDIT ISI SAVE (MUNCUL BERSIH SENDIRIAN SAAT FILE DIPILIH) -->
+        <div id="saveview-edit" class="subview">
+          <div class="active-file-bar">
+            <button id="btnBackToScan" class="btn btn-secondary">&larr; Ganti File</button>
+            <div class="active-file-info">
+              <div class="active-file-title">
+                <strong id="lblActiveFileName">-</strong>
+                <span id="lblActiveFormat" class="tag">-</span>
+              </div>
+              <div id="lblActiveFilePath" class="path-text">-</div>
             </div>
-            <div class="stat-box">
-              <div class="stat-num">50ms</div>
-              <div class="stat-lbl">Live RAM Freezer</div>
+            <button id="btnSaveFile" class="btn btn-success">&#128190; Simpan Perubahan</button>
+          </div>
+
+          <div class="toolbar-row">
+            <div class="mode-switch">
+              <button id="btnModeSmart" class="mode-btn active">Stat Penting</button>
+              <button id="btnModeAll" class="mode-btn">Semua Data</button>
             </div>
+            <input type="text" id="inputSearchField" class="input search-input" placeholder="Cari nama stat (contoh: money, health, color)..." />
           </div>
-        </div>
 
-        <div class="section-header">
-          <h2>Featured Profiles &amp; Universal Adapters</h2>
-          <span class="section-sub">Extensible via zero-code JSON files in <code>profiles/*.json</code></span>
-        </div>
-        <div id="profilesGrid" class="cards-grid"></div>
-
-        <div class="section-header" style="margin-top: 26px;">
-          <h2>Discovered Local Saves &amp; Built-In Sandbox Samples</h2>
-          <button id="btnRefreshDiscover" class="btn btn-sm btn-ghost">&#8635; Rescan Disk</button>
-        </div>
-        <div id="discoveredList" class="discovered-grid"></div>
-      </section>
-
-      <!-- TAB 2: UNIVERSAL SAVE STUDIO -->
-      <section id="tab-editor" class="tab-panel">
-        <div class="studio-toolbar glass-card">
-          <div id="dropZone" class="drop-zone">
-            <div class="drop-title">&#128229; Drag &amp; Drop Any Save File Here (<code>.es3</code>, <code>.sav</code>, <code>.rpgsave</code>, <code>.json</code>, <code>.ini</code>, <code>.xml</code>, <code>.bin</code>)</div>
-            <div class="drop-sub">Or use native Windows Explorer picker &bull; Auto-detects encryption, compression &amp; binary offsets</div>
-            <input type="file" id="hiddenFileInput" class="hidden" />
-          </div>
-          <div class="studio-controls">
-            <input type="text" id="inputEs3Pass" class="input" placeholder="Optional Custom ES3 Password (auto-filled for R.E.P.O.)" />
-            <button id="btnBrowseSave" class="btn btn-ghost">&#128194; Browse Windows File...</button>
-            <button id="btnCrackEs3Modal" class="btn btn-ghost" title="Extract unknown Unity Easy Save 3 password from a game's installation folder">&#128273; Auto-Extract Unity Key</button>
-          </div>
-        </div>
-
-        <!-- Active Document Header -->
-        <div id="docHeader" class="doc-banner glass-card hidden">
-          <div class="doc-meta">
-            <div class="doc-title-row">
-              <h2 id="docFileName">save.es3</h2>
-              <span id="docFormatBadge" class="chip chip-cyan">Unity ES3</span>
-              <span id="docCryptoBadge" class="chip chip-amber hidden">AES-128 Encrypted</span>
-            </div>
-            <div id="docFilePath" class="doc-path"></div>
-          </div>
-          <div class="doc-actions">
-            <div class="view-toggle">
-              <button id="btnViewSmart" class="toggle-pill active">&#9889; Smart Trainer Cards</button>
-              <button id="btnViewAll" class="toggle-pill">&#128203; All Fields Inspector</button>
-            </div>
-            <input type="text" id="inputFieldFilter" class="input input-sm" placeholder="Filter stat / path..." />
-            <button id="btnSaveChanges" class="btn btn-accent">&#128190; Save &amp; Auto-Backup</button>
-          </div>
-        </div>
-
-        <div id="emptyEditorState" class="empty-state glass-card">
-          <h3>No Save File Loaded Yet</h3>
-          <p>Pick any discovered save or built-in sample from the <strong>Featured Game Hub</strong>, or drop a save file above to generate instant 1-Click Trainer Cards.</p>
-        </div>
-
-        <!-- Smart Trainer Cards Grid -->
-        <div id="smartCardsContainer" class="trainer-cards-grid hidden"></div>
-
-        <!-- Raw Inspector Table -->
-        <div id="allFieldsContainer" class="glass-card table-wrap hidden">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th>Stat / Variable Path</th>
-                <th>Type</th>
-                <th>Value</th>
-                <th>Quick Actions</th>
-              </tr>
-            </thead>
-            <tbody id="allFieldsBody"></tbody>
-          </table>
+          <div id="fieldsEditorContainer" class="fields-list"></div>
         </div>
       </section>
 
-      <!-- TAB 3: LIVE MEMORY TRAINER -->
-      <section id="tab-trainer" class="tab-panel">
-        <div class="trainer-grid">
-          <!-- LEFT: PROCESS + PRESETS + SCANNER -->
-          <div class="glass-card">
-            <div class="card-head">
-              <h3>1. Attach to Running Offline Game</h3>
-              <button id="btnRefreshProcs" class="btn btn-sm btn-ghost">&#8635; Refresh Processes</button>
-            </div>
-            <div class="form-row">
-              <select id="selectProcess" class="input"></select>
-              <label class="checkbox-lbl">
-                <input type="checkbox" id="chkShowAllProcs" />
-                <span>Show background apps</span>
-              </label>
-            </div>
-            <div id="procSafetyBanner" class="safety-banner">Select a running game process to inspect safety status.</div>
-
-            <!-- Guided Profile Presets -->
-            <div id="trainerPresetsBox" class="presets-box hidden">
-              <div class="legend-title" id="trainerPresetsTitle">FEATURED GAME TRAINER PRESETS</div>
-              <div id="trainerPresetsList" class="presets-list"></div>
-            </div>
-
-            <hr class="divider" />
-
-            <div class="card-head">
-              <h3>2. High-Speed Win64 Memory Scanner</h3>
-              <span id="scanHitCounter" class="chip chip-cyan">0 Hits</span>
-            </div>
-            <div class="scanner-controls">
-              <select id="scanValueType" class="input input-sm">
-                <option value="int32">Int32 (4 Bytes — Gold, HP, Funds, Items)</option>
-                <option value="float">Float (Decimal — Stamina, ODM Gas, Blades, Speed)</option>
-                <option value="double">Double (8-Byte Float)</option>
-                <option value="int64">Int64 (8-Byte Integer)</option>
-              </select>
-              <select id="scanMode" class="input input-sm">
-                <option value="exact">Exact Value</option>
-                <option value="decreased">Decreased Value (Next Scan)</option>
-                <option value="increased">Increased Value (Next Scan)</option>
-                <option value="changed">Changed Value (Next Scan)</option>
-                <option value="unchanged">Unchanged Value (Next Scan)</option>
-              </select>
-              <input type="text" id="scanInputValue" class="input input-sm" placeholder="Enter current value in game (e.g. 1250)" />
-            </div>
-            <div class="btn-row">
-              <button id="btnFirstScan" class="btn btn-primary">&#128269; New First Scan</button>
-              <button id="btnNextScan" class="btn btn-ghost">&#127919; Next Scan (Narrow Down)</button>
-            </div>
-
-            <div class="scan-results-wrap">
-              <table class="data-table compact">
-                <thead>
-                  <tr>
-                    <th>Memory Address</th>
-                    <th>Type</th>
-                    <th>Live Value</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody id="scanHitsBody">
-                  <tr><td colspan="4" class="muted-cell">Run First Scan on a running game to locate live stats in RAM.</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- RIGHT: ACTIVE CHEAT TABLE & HOTKEY FREEZER -->
-          <div class="glass-card">
-            <div class="card-head">
-              <h3>3. Active Trainer Locks &amp; In-Game Hotkeys</h3>
-              <span class="chip chip-violet">50ms Freeze Loop</span>
-            </div>
-            <p class="card-sub">
-              Locked cheats rewrite game memory every 50ms. Press <kbd>F1</kbd>–<kbd>F8</kbd> directly inside your game to toggle cheats with audio beep feedback!
-            </p>
-
-            <!-- Manual Address Adder -->
-            <div class="manual-cheat-box">
-              <input type="text" id="manualCheatLabel" class="input input-sm" placeholder="Cheat Name (e.g. Infinite HP)" />
-              <input type="text" id="manualCheatAddr" class="input input-sm" placeholder="Address (0x...)" />
-              <input type="text" id="manualCheatVal" class="input input-sm" placeholder="Lock Value (9999)" />
-              <select id="manualCheatKey" class="input input-sm">
-                <option value="F1">F1</option>
-                <option value="F2">F2</option>
-                <option value="F3">F3</option>
-                <option value="F4">F4</option>
-                <option value="F6">F6</option>
-                <option value="F7">F7</option>
-                <option value="F8">F8</option>
-              </select>
-              <button id="btnAddManualCheat" class="btn btn-sm btn-accent">+ Lock</button>
-            </div>
-
-            <div id="activeCheatsList" class="active-cheats-list"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 4: TIME-MACHINE SAVE VAULT -->
-      <section id="tab-timemachine" class="tab-panel">
-        <div class="glass-card" style="margin-bottom: 18px;">
-          <div class="card-head">
+      <!-- =========================================================
+           MENU 2: LIVE TRAINER (PILIH GAME DULU -> BARU CHEAT!)
+           ========================================================= -->
+      <section id="main-trainer" class="main-page">
+        <!-- STEP 1: PILIH GAME YANG SEDANG JALAN -->
+        <div id="trainer-step-pick">
+          <div class="page-head">
             <div>
-              <h3>Time-Machine Permadeath &amp; Checksum Guard</h3>
-              <p class="card-sub">Turn any roguelike or permadeath PC game (like <em>R.E.P.O.</em>) into a Quick-Save (<kbd>F5</kbd>) &amp; Quick-Load (<kbd>F9</kbd>) game!</p>
+              <h1>Pilih Game yang Sedang Jalan</h1>
+              <p class="page-desc">Buka game offline kamu dulu, lalu pilih gamenya di bawah ini untuk mulai mengunci uang/darah.</p>
             </div>
-            <div class="btn-row">
-              <button id="btnPresetRepoWatch" class="btn btn-sm btn-ghost">Target R.E.P.O. Folder</button>
-              <button id="btnPresetAotWatch" class="btn btn-sm btn-ghost">Target A.O.T. 2 Folder</button>
+            <div class="row-gap">
+              <label class="check-inline">
+                <input type="checkbox" id="chkAllProcesses" />
+                <span>Tampilkan semua proses</span>
+              </label>
+              <button id="btnRefreshGames" class="btn btn-secondary">&#8635; Segarkan</button>
             </div>
           </div>
 
-          <div class="studio-controls" style="margin-top: 12px;">
-            <input type="text" id="inputWatchPath" class="input" placeholder="Paste save file or folder path to protect with F5 / F9..." />
-            <button id="btnBrowseWatchFolder" class="btn btn-ghost">&#128193; Browse Folder</button>
-            <label class="checkbox-lbl">
-              <input type="checkbox" id="chkAutoWatch" />
-              <span>Auto-Snapshot on Game Save</span>
-            </label>
-            <button id="btnArmWatcher" class="btn btn-primary">&#128737; Arm F5 / F9 Target</button>
-            <button id="btnSnapshotNow" class="btn btn-accent">&#128248; Snapshot Now (F5)</button>
-          </div>
+          <div id="runningGamesGrid" class="games-pick-grid"></div>
         </div>
 
-        <div class="glass-card">
-          <div class="card-head">
-            <h3>SHA-256 Verified Snapshot Vault</h3>
-            <button id="btnRefreshVault" class="btn btn-sm btn-ghost">&#8635; Refresh Vault</button>
+        <!-- STEP 2: PANEL TRAINER UNTUK GAME TERPILIH -->
+        <div id="trainer-step-studio" class="hidden">
+          <div class="active-file-bar">
+            <button id="btnChangeGame" class="btn btn-secondary">&larr; Pilih Game Lain</button>
+            <div class="active-file-info">
+              <div class="active-file-title">
+                <strong id="lblAttachedGame">Game.exe</strong>
+                <span class="tag tag-green">Aman (Offline / Lokal)</span>
+              </div>
+              <div id="lblAttachedPid" class="path-text">PID -</div>
+            </div>
           </div>
-          <div id="vaultList" class="vault-grid"></div>
+
+          <!-- Preset Cepat (Jika Game Dikenali seperti R.E.P.O. / AoT2) -->
+          <div id="presetGuideBar" class="preset-bar hidden">
+            <div class="preset-bar-title">Template Cepat Game Ini (Klik untuk isi otomatis):</div>
+            <div id="presetPills" class="filter-pills"></div>
+          </div>
+
+          <div class="two-col">
+            <!-- KIRI: CHEAT AKTIF -->
+            <div class="panel-card">
+              <h3>Daftar Cheat Aktif (<kbd>F1</kbd>–<kbd>F8</kbd>)</h3>
+              <p class="panel-sub">Tekan tombol F1–F8 langsung di dalam game untuk menyalakan/mematikan kunci nilai.</p>
+              <div id="cheatCardsList" class="cheat-list"></div>
+            </div>
+
+            <!-- KANAN: CARI ANGKA DI GAME -->
+            <div class="panel-card">
+              <div class="row-between">
+                <h3>Cari Angka Baru di Game</h3>
+                <span id="lblScanCount" class="tag">Belum scan</span>
+              </div>
+              <p class="panel-sub">Contoh: Ketik jumlah uangmu sekarang &rarr; klik <b>Cari Pertama</b> &rarr; belanjakan sedikit di game &rarr; ketik angka barunya &rarr; klik <b>Saring Angka</b>.</p>
+
+              <div class="form-stack">
+                <div class="row-gap">
+                  <select id="selScanType" class="input">
+                    <option value="int32">Angka Bulat (Uang, HP, Item, Poin)</option>
+                    <option value="float">Angka Desimal (Stamina, Gas ODM, Pedang)</option>
+                    <option value="double">Desimal Besar (Double)</option>
+                  </select>
+                  <select id="selScanMode" class="input">
+                    <option value="exact">Angka Persis</option>
+                    <option value="decreased">Berkurang</option>
+                    <option value="increased">Bertambah</option>
+                  </select>
+                </div>
+
+                <div class="row-gap">
+                  <input type="text" id="inpScanVal" class="input" placeholder="Ketik angkanya di sini (misal: 1250)" />
+                  <button id="btnScanFirst" class="btn btn-primary">1. Cari Pertama</button>
+                  <button id="btnScanNext" class="btn btn-secondary">2. Saring Angka</button>
+                </div>
+
+                <div class="row-gap lock-config">
+                  <input type="text" id="inpCheatName" class="input" placeholder="Nama Cheat (misal: Darah Kebal)" />
+                  <input type="text" id="inpLockVal" class="input" style="max-width:120px;" placeholder="Jadi: 99999" />
+                  <select id="selHotkey" class="input" style="max-width:82px;">
+                    <option value="F1">F1</option>
+                    <option value="F2">F2</option>
+                    <option value="F3">F3</option>
+                    <option value="F4">F4</option>
+                    <option value="F6">F6</option>
+                    <option value="F7">F7</option>
+                    <option value="F8">F8</option>
+                  </select>
+                </div>
+              </div>
+
+              <div id="scanHitsList" class="hits-box">
+                <div class="empty-note">Hasil pencarian alamat memori akan muncul di sini.</div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
+
+      <!-- =========================================================
+           MENU 3: BACKUP & TIME-MACHINE (F5 / F9)
+           ========================================================= -->
+      <section id="main-backup" class="main-page">
+        <div class="page-head">
+          <div>
+            <h1>Backup &amp; Time-Machine</h1>
+            <p class="page-desc">Lindungi folder save agar tidak hilang saat mati (Permadeath). Tekan <kbd>F5</kbd> untuk simpan cepat dan <kbd>F9</kbd> di Menu Utama game untuk memutar waktu.</p>
+          </div>
+        </div>
+
+        <div class="panel-card" style="margin-bottom: 18px;">
+          <div class="row-between" style="margin-bottom: 10px;">
+            <strong>Lokasi Folder Save yang Dilindungi</strong>
+            <div class="row-gap">
+              <button id="btnQuickRepoPath" class="btn btn-sm btn-secondary">Isi Path R.E.P.O.</button>
+              <button id="btnQuickAotPath" class="btn btn-sm btn-secondary">Isi Path Attack on Titan 2</button>
+            </div>
+          </div>
+
+          <div class="row-gap">
+            <input type="text" id="inpBackupPath" class="input" placeholder="Pilih folder save game..." />
+            <button id="btnPickBackupFolder" class="btn btn-secondary">Pilih Folder...</button>
+            <button id="btnSetWatch" class="btn btn-primary">Aktifkan F5 / F9</button>
+            <button id="btnCreateSnap" class="btn btn-success">Backup Sekarang (F5)</button>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="row-between" style="margin-bottom: 12px;">
+            <h3>Riwayat Backup Tersimpan</h3>
+            <button id="btnReloadSnaps" class="btn btn-sm btn-secondary">&#8635; Segarkan</button>
+          </div>
+          <div id="snapshotsContainer" class="scan-groups"></div>
+        </div>
+      </section>
+
     </main>
   </div>
 
-  <div id="toastContainer" class="toast-container"></div>
+  <div id="toastArea" class="toast-area"></div>
   <script src="/app.js"></script>
 </body>
 </html>
