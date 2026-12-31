@@ -1736,10 +1736,25 @@ namespace AetherSave.Engines
             return sb.ToString();
         }
 
+        public static XmlDocument LoadSafeXmlDocument(string xmlText)
+        {
+            XmlReaderSettings settings = new XmlReaderSettings();
+            settings.DtdProcessing = DtdProcessing.Prohibit;
+            settings.XmlResolver = null;
+
+            XmlDocument xdoc = new XmlDocument();
+            xdoc.XmlResolver = null;
+            using (StringReader sr = new StringReader(xmlText))
+            using (XmlReader xr = XmlReader.Create(sr, settings))
+            {
+                xdoc.Load(xr);
+            }
+            return xdoc;
+        }
+
         private void ParseXmlDocument(SaveDocument doc, string xmlText)
         {
-            XmlDocument xdoc = new XmlDocument();
-            xdoc.LoadXml(xmlText);
+            XmlDocument xdoc = LoadSafeXmlDocument(xmlText);
             doc.FormatId = "xml";
             doc.FormatBadge = "XML / Stardew / PlayerPrefs Save";
             Dictionary<string, object> flat = new Dictionary<string, object>();
@@ -1780,8 +1795,7 @@ namespace AetherSave.Engines
         private static string RebuildXmlDocument(SaveDocument doc)
         {
             string xmlText = Encoding.UTF8.GetString(doc.RawBytes);
-            XmlDocument xdoc = new XmlDocument();
-            xdoc.LoadXml(xmlText);
+            XmlDocument xdoc = LoadSafeXmlDocument(xmlText);
             Dictionary<string, SaveField> byPath = new Dictionary<string, SaveField>();
             for (int i = 0; i < doc.Fields.Count; i++) byPath[doc.Fields[i].Path] = doc.Fields[i];
             PatchXmlNodes(xdoc.DocumentElement, "", byPath);

@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -19,6 +21,8 @@ namespace AetherSave.Server
     /// </summary>
     public class AetherServer : IDisposable
     {
+        private const long MaxRequestBodyBytes = 64L * 1024L * 1024L;
+
         private readonly TcpListener _listener;
         private readonly int _port;
         private readonly string _uiRoot;
@@ -29,11 +33,13 @@ namespace AetherSave.Server
         private readonly TimeMachineEngine _timeMachine;
         private readonly GalleryUnlockerEngine _galleryEngine;
         private readonly InGameOverlayForm _overlayHud;
+        private readonly string _sessionToken;
         private bool _running;
         private Thread _serverThread;
         public Action OnShutdownRequested;
 
         public int Port { get { return _port; } }
+        public string SessionToken { get { return _sessionToken; } }
 
         public AetherServer(
             int port,
@@ -56,6 +62,13 @@ namespace AetherSave.Server
             _timeMachine = timeMachine;
             _galleryEngine = galleryEngine;
             _overlayHud = overlayHud;
+
+            using (RNGCryptoServiceProvider rng = new RNGCryptoServiceProvider())
+            {
+                byte[] tokenBytes = new byte[16];
+                rng.GetBytes(tokenBytes);
+                _sessionToken = BitConverter.ToString(tokenBytes).Replace("-", "").ToLowerInvariant();
+            }
 
             _listener = new TcpListener(IPAddress.Loopback, _port);
         }
@@ -98,10 +111,35 @@ namespace AetherSave.Server
                     string method;
                     string urlPath;
                     string bodyText;
-                    if (!TryReadHttpRequest(ns, out method, out urlPath, out bodyText))
+                    string hostHeader;
+                    string originHeader;
+                    string aetherHeader;
+                    string tokenHeader;
+                    int errorStatusCode;
+                    string errorMessage;
+                    if (!TryReadHttpRequest(ns, out method, out urlPath, out bodyText, out hostHeader, out originHeader, out aetherHeader, out tokenHeader, out errorStatusCode, out errorMessage))
                         return;
 
-                    if (urlPath.StartsWith("/api/"))
+                    if (errorStatusCode != 0)
+                    {
+                        Dictionary<string, object> badReq = new Dictionary<string, object>();
+                        badReq["ok"] = false;
+                        badReq["error"] = errorMessage;
+                        WriteJsonResponse(ns, errorStatusCode, badReq);
+                        return;
+                    }
+
+                    // SECURITY GATE: blocks cross-site requests (CSRF), DNS rebinding, and unauthenticated local callers.
+                    if (!IsRequestAllowed(method, urlPath, hostHeader, originHeader, aetherHeader, tokenHeader))
+                    {
+                        Dictionary<string, object> denied = new Dictionary<string, object>();
+                        denied["ok"] = false;
+                        denied["error"] = "Forbidden";
+                        WriteJsonResponse(ns, 403, denied);
+                        return;
+                    }
+
+                    if (urlPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
                     {
                         HandleApi(ns, urlPath, bodyText);
                     }
@@ -124,11 +162,65 @@ namespace AetherSave.Server
             }
         }
 
-        private static bool TryReadHttpRequest(NetworkStream ns, out string method, out string urlPath, out string bodyText)
+        public bool IsRequestAllowed(string method, string urlPath, string hostHeader, string originHeader, string aetherHeader, string tokenHeader)
+        {
+            string expectedHost = "127.0.0.1:" + _port;
+            if (!string.Equals((hostHeader ?? "").Trim(), expectedHost, StringComparison.Ordinal))
+                return false;
+
+            if (!string.IsNullOrEmpty(originHeader))
+            {
+                string expectedOrigin = "http://127.0.0.1:" + _port;
+                if (!string.Equals(originHeader.Trim(), expectedOrigin, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+
+            if (method != "GET" && method != "POST")
+                return false;
+
+            string p = urlPath ?? "";
+            if (p.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) || string.Equals(p, "/api", StringComparison.OrdinalIgnoreCase))
+            {
+                if ((aetherHeader ?? "").Trim() != "1")
+                    return false;
+                if (!FixedTimeEquals((tokenHeader ?? "").Trim(), _sessionToken))
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static bool FixedTimeEquals(string a, string b)
+        {
+            if (a == null || b == null || a.Length != b.Length)
+                return false;
+            int diff = 0;
+            for (int i = 0; i < a.Length; i++)
+                diff |= (a[i] ^ b[i]);
+            return diff == 0;
+        }
+
+        private static bool TryReadHttpRequest(
+            NetworkStream ns,
+            out string method,
+            out string urlPath,
+            out string bodyText,
+            out string hostHeader,
+            out string originHeader,
+            out string aetherHeader,
+            out string tokenHeader,
+            out int errorStatusCode,
+            out string errorMessage)
         {
             method = "GET";
             urlPath = "/";
             bodyText = "";
+            hostHeader = "";
+            originHeader = "";
+            aetherHeader = "";
+            tokenHeader = "";
+            errorStatusCode = 0;
+            errorMessage = "";
 
             MemoryStream headerBuf = new MemoryStream();
             int prev3 = -1, prev2 = -1, prev1 = -1;
@@ -147,20 +239,35 @@ namespace AetherSave.Server
                 prev2 = prev1;
                 prev1 = b;
             }
-            if (!foundEnd) return false;
+            if (!foundEnd)
+            {
+                if (headerBuf.Length >= 65536)
+                {
+                    errorStatusCode = 400;
+                    errorMessage = "Header Too Large";
+                    return true;
+                }
+                return false;
+            }
 
             string headerStr = Encoding.ASCII.GetString(headerBuf.ToArray());
             string[] lines = headerStr.Split(new string[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length == 0) return false;
 
             string[] reqParts = lines[0].Split(' ');
-            if (reqParts.Length < 2) return false;
+            if (reqParts.Length < 2)
+            {
+                errorStatusCode = 400;
+                errorMessage = "Malformed Request Line";
+                return true;
+            }
             method = reqParts[0].Trim().ToUpperInvariant();
             string rawTarget = reqParts[1].Trim();
             int qIdx = rawTarget.IndexOf('?');
             urlPath = qIdx >= 0 ? rawTarget.Substring(0, qIdx) : rawTarget;
 
-            int contentLength = 0;
+            long contentLengthLong = 0;
+            bool hasContentLength = false;
             for (int i = 1; i < lines.Length; i++)
             {
                 int colon = lines[i].IndexOf(':');
@@ -169,10 +276,34 @@ namespace AetherSave.Server
                     string hName = lines[i].Substring(0, colon).Trim();
                     string hVal = lines[i].Substring(colon + 1).Trim();
                     if (hName.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
-                        int.TryParse(hVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLength);
+                    {
+                        hasContentLength = true;
+                        if (!long.TryParse(hVal, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLengthLong) || contentLengthLong < 0)
+                        {
+                            errorStatusCode = 400;
+                            errorMessage = "Invalid Content-Length";
+                            return true;
+                        }
+                    }
+                    else if (hName.Equals("Host", StringComparison.OrdinalIgnoreCase))
+                        hostHeader = hVal;
+                    else if (hName.Equals("Origin", StringComparison.OrdinalIgnoreCase))
+                        originHeader = hVal;
+                    else if (hName.Equals("X-Aether", StringComparison.OrdinalIgnoreCase))
+                        aetherHeader = hVal;
+                    else if (hName.Equals("X-Aether-Token", StringComparison.OrdinalIgnoreCase))
+                        tokenHeader = hVal;
                 }
             }
 
+            if (hasContentLength && contentLengthLong > MaxRequestBodyBytes)
+            {
+                errorStatusCode = 413;
+                errorMessage = "Payload Too Large (Max 64 MB)";
+                return true;
+            }
+
+            int contentLength = (int)contentLengthLong;
             if (contentLength > 0)
             {
                 byte[] bodyBytes = new byte[contentLength];
@@ -189,11 +320,29 @@ namespace AetherSave.Server
             return true;
         }
 
+        private byte[] InjectSessionTokenIntoHtml(byte[] htmlBytes)
+        {
+            string html = Encoding.UTF8.GetString(htmlBytes);
+            string tag = "<script>window.__AETHER_TOKEN__=\"" + _sessionToken + "\";</script></head>";
+            int idx = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+                html = html.Substring(0, idx) + tag + html.Substring(idx + 7);
+            else
+                html = "<script>window.__AETHER_TOKEN__=\"" + _sessionToken + "\";</script>" + html;
+            return Encoding.UTF8.GetBytes(html);
+        }
+
         private void ServeStaticUi(NetworkStream ns, string urlPath)
         {
             string rel = Uri.UnescapeDataString(urlPath.TrimStart('/'));
             if (string.IsNullOrEmpty(rel)) rel = "index.html";
+            if (rel.IndexOf('\0') >= 0 || rel.Contains(".."))
+            {
+                WriteHttpResponse(ns, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Forbidden"));
+                return;
+            }
 
+            bool isIndexHtml = rel.Equals("index.html", StringComparison.OrdinalIgnoreCase);
             string ext = Path.GetExtension(rel).ToLowerInvariant();
             string contentType = "application/octet-stream";
             if (ext == ".html") contentType = "text/html; charset=utf-8";
@@ -204,11 +353,14 @@ namespace AetherSave.Server
 
             if (!string.IsNullOrEmpty(_uiRoot) && Directory.Exists(_uiRoot))
             {
+                string rootFull = Path.GetFullPath(_uiRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 string diskRel = rel.Replace('/', Path.DirectorySeparatorChar);
                 string full = Path.GetFullPath(Path.Combine(_uiRoot, diskRel));
-                if (full.StartsWith(Path.GetFullPath(_uiRoot), StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+                if (full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
                 {
-                    WriteHttpResponse(ns, 200, contentType, File.ReadAllBytes(full));
+                    byte[] payload = File.ReadAllBytes(full);
+                    if (isIndexHtml) payload = InjectSessionTokenIntoHtml(payload);
+                    WriteHttpResponse(ns, 200, contentType, payload);
                     return;
                 }
             }
@@ -221,7 +373,9 @@ namespace AetherSave.Server
                     using (MemoryStream ms = new MemoryStream())
                     {
                         resStream.CopyTo(ms);
-                        WriteHttpResponse(ns, 200, contentType, ms.ToArray());
+                        byte[] payload = ms.ToArray();
+                        if (isIndexHtml) payload = InjectSessionTokenIntoHtml(payload);
+                        WriteHttpResponse(ns, 200, contentType, payload);
                         return;
                     }
                 }
@@ -241,7 +395,7 @@ namespace AetherSave.Server
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 res["appName"] = "AetherSave Studio";
-                res["version"] = "1.3.0";
+                res["version"] = "1.3.1";
                 res["profiles"] = _profiles;
                 res["activeCheats"] = _trainerEngine.GetActiveCheats();
                 res["lastHotkeyEvent"] = _trainerEngine.GetLastHotkeyEvent();
@@ -285,14 +439,66 @@ namespace AetherSave.Server
 
             if (path == "/api/save/reveal")
             {
-                string target = Environment.ExpandEnvironmentVariables(GetStr(body, "path"));
-                if (!string.IsNullOrEmpty(target))
+                string rawTarget = GetStr(body, "path");
+                if (string.IsNullOrEmpty(rawTarget) || ContainsQuoteOrControl(rawTarget))
                 {
-                    if (File.Exists(target))
-                        System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + target + "\"");
-                    else if (Directory.Exists(target))
-                        System.Diagnostics.Process.Start("explorer.exe", "\"" + target + "\"");
+                    Dictionary<string, object> bad = new Dictionary<string, object>();
+                    bad["ok"] = false;
+                    bad["error"] = "Path tidak valid.";
+                    WriteJsonResponse(ns, 400, bad);
+                    return;
                 }
+
+                string expanded = Environment.ExpandEnvironmentVariables(rawTarget.Trim());
+                if (string.IsNullOrEmpty(expanded) || ContainsQuoteOrControl(expanded))
+                {
+                    Dictionary<string, object> bad = new Dictionary<string, object>();
+                    bad["ok"] = false;
+                    bad["error"] = "Path tidak valid.";
+                    WriteJsonResponse(ns, 400, bad);
+                    return;
+                }
+
+                string fullTarget;
+                try
+                {
+                    fullTarget = Path.GetFullPath(expanded);
+                }
+                catch
+                {
+                    Dictionary<string, object> bad = new Dictionary<string, object>();
+                    bad["ok"] = false;
+                    bad["error"] = "Path tidak valid.";
+                    WriteJsonResponse(ns, 400, bad);
+                    return;
+                }
+
+                if (ContainsQuoteOrControl(fullTarget))
+                {
+                    Dictionary<string, object> bad = new Dictionary<string, object>();
+                    bad["ok"] = false;
+                    bad["error"] = "Path tidak valid.";
+                    WriteJsonResponse(ns, 400, bad);
+                    return;
+                }
+
+                bool isFile = File.Exists(fullTarget);
+                bool isDir = !isFile && Directory.Exists(fullTarget);
+                if (!isFile && !isDir)
+                {
+                    Dictionary<string, object> missing = new Dictionary<string, object>();
+                    missing["ok"] = false;
+                    missing["error"] = "Lokasi file atau folder tidak ditemukan.";
+                    WriteJsonResponse(ns, 404, missing);
+                    return;
+                }
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "explorer.exe";
+                psi.Arguments = isFile ? ("/select,\"" + fullTarget + "\"") : ("\"" + fullTarget + "\"");
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+
                 Dictionary<string, object> res = new Dictionary<string, object>();
                 res["ok"] = true;
                 WriteJsonResponse(ns, 200, res);
@@ -672,9 +878,34 @@ namespace AetherSave.Server
             WriteHttpResponse(ns, statusCode, "application/json; charset=utf-8", bytes);
         }
 
+        private static bool ContainsQuoteOrControl(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"' || c < 0x20 || c == 0x7F)
+                    return true;
+            }
+            return false;
+        }
+
+        private static string GetStatusReason(int statusCode)
+        {
+            switch (statusCode)
+            {
+                case 200: return "OK";
+                case 400: return "Bad Request";
+                case 403: return "Forbidden";
+                case 404: return "Not Found";
+                case 413: return "Payload Too Large";
+                default: return "Internal Server Error";
+            }
+        }
+
         private static void WriteHttpResponse(NetworkStream ns, int statusCode, string contentType, byte[] body)
         {
-            string reason = statusCode == 200 ? "OK" : (statusCode == 404 ? "Not Found" : "Internal Server Error");
+            string reason = GetStatusReason(statusCode);
             StringBuilder hdr = new StringBuilder();
             hdr.Append("HTTP/1.1 ").Append(statusCode).Append(' ').Append(reason).Append("\r\n");
             hdr.Append("Content-Type: ").Append(contentType).Append("\r\n");

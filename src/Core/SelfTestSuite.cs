@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Xml;
 using AetherSave.Core;
 using AetherSave.Engines;
+using AetherSave.Server;
 
 namespace AetherSave.Core
 {
@@ -73,7 +77,7 @@ namespace AetherSave.Core
         public static int RunAllTests(string baseDir)
         {
             Console.WriteLine("============================================================");
-            Console.WriteLine("  AETHERSAVE v1.3 — 10-ENGINE VERIFICATION SUITE (win-x64)");
+            Console.WriteLine("  AETHERSAVE v1.3.1 - 11-ENGINE & SECURITY VERIFICATION SUITE (win-x64)");
             Console.WriteLine("============================================================");
 
             string tempDir = Path.Combine(baseDir, "dist", "_selftest_tmp");
@@ -414,6 +418,92 @@ namespace AetherSave.Core
                 failed++;
             }
 
+            // TEST 11: Fase 1 Security & Hardening Gate (Loopback Auth, Host/Origin/Size Limits, Safe XML, Registry Guard)
+            try
+            {
+                int testPort = PickFreeLoopbackPort();
+                GalleryUnlockerEngine secGalEngine = new GalleryUnlockerEngine(timeMachine, saveEngine);
+                using (MemoryTrainerEngine secTrainer = new MemoryTrainerEngine(profiles, false))
+                using (AetherServer srv = new AetherServer(
+                    testPort,
+                    Path.Combine(baseDir, "src", "UI"),
+                    Path.Combine(tempDir, "_sec_stg"),
+                    profiles,
+                    saveEngine,
+                    secTrainer,
+                    timeMachine,
+                    secGalEngine,
+                    null))
+                {
+                    srv.Start();
+                    string host = "127.0.0.1:" + testPort;
+
+                    // 11a: GET / injects per-session token into index.html
+                    string rHome = SendRawHttp(testPort, "GET / HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n");
+                    Assert(rHome.StartsWith("HTTP/1.1 200"), "GET / expected 200, got: " + FirstLine(rHome));
+                    Assert(rHome.Contains("window.__AETHER_TOKEN__=\"" + srv.SessionToken + "\""), "Session token not injected into index.html");
+
+                    // 11b: /api/status without headers -> 403
+                    string rNoHdr = SendRawHttp(testPort, "GET /api/status HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n");
+                    Assert(rNoHdr.StartsWith("HTTP/1.1 403"), "Missing auth headers expected 403, got: " + FirstLine(rNoHdr));
+
+                    // 11c: /api/status with wrong token -> 403
+                    string rBadTok = SendRawHttp(testPort, "GET /api/status HTTP/1.1\r\nHost: " + host + "\r\nX-Aether: 1\r\nX-Aether-Token: deadbeef\r\nConnection: close\r\n\r\n");
+                    Assert(rBadTok.StartsWith("HTTP/1.1 403"), "Wrong token expected 403, got: " + FirstLine(rBadTok));
+
+                    // 11d: /api/status with foreign Host -> 403
+                    string rBadHost = SendRawHttp(testPort, "GET /api/status HTTP/1.1\r\nHost: evil.com\r\nX-Aether: 1\r\nX-Aether-Token: " + srv.SessionToken + "\r\nConnection: close\r\n\r\n");
+                    Assert(rBadHost.StartsWith("HTTP/1.1 403"), "Foreign Host expected 403, got: " + FirstLine(rBadHost));
+
+                    // 11e: POST /api/status with foreign Origin -> 403
+                    string rBadOrigin = SendRawHttp(testPort, "POST /api/status HTTP/1.1\r\nHost: " + host + "\r\nOrigin: https://evil.com\r\nX-Aether: 1\r\nX-Aether-Token: " + srv.SessionToken + "\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+                    Assert(rBadOrigin.StartsWith("HTTP/1.1 403"), "Foreign Origin expected 403, got: " + FirstLine(rBadOrigin));
+
+                    // 11f: Negative Content-Length -> 400; Oversized Content-Length (100 MB) -> 413
+                    string rNegLen = SendRawHttp(testPort, "POST /api/status HTTP/1.1\r\nHost: " + host + "\r\nX-Aether: 1\r\nX-Aether-Token: " + srv.SessionToken + "\r\nContent-Length: -10\r\nConnection: close\r\n\r\n");
+                    Assert(rNegLen.StartsWith("HTTP/1.1 400"), "Negative Content-Length expected 400, got: " + FirstLine(rNegLen));
+
+                    string rHugeLen = SendRawHttp(testPort, "POST /api/status HTTP/1.1\r\nHost: " + host + "\r\nX-Aether: 1\r\nX-Aether-Token: " + srv.SessionToken + "\r\nContent-Length: 100000000\r\nConnection: close\r\n\r\n");
+                    Assert(rHugeLen.StartsWith("HTTP/1.1 413"), "Oversized Content-Length expected 413, got: " + FirstLine(rHugeLen));
+
+                    // 11g: Valid request with Host + X-Aether + Session Token -> 200
+                    string rOk = SendRawHttp(testPort, "GET /api/status HTTP/1.1\r\nHost: " + host + "\r\nX-Aether: 1\r\nX-Aether-Token: " + srv.SessionToken + "\r\nConnection: close\r\n\r\n");
+                    Assert(rOk.StartsWith("HTTP/1.1 200") && rOk.Contains("\"ok\":true"), "Valid API call expected 200 ok:true, got: " + FirstLine(rOk));
+
+                    // 11h: Safe XML loader rejects DTD / XXE payload
+                    bool xmlBlocked = false;
+                    try
+                    {
+                        UniversalSaveEngine.LoadSafeXmlDocument("<!DOCTYPE lol [<!ENTITY a \"123\">]><save>&a;</save>");
+                    }
+                    catch (XmlException)
+                    {
+                        xmlBlocked = true;
+                    }
+                    Assert(xmlBlocked, "LoadSafeXmlDocument failed to prohibit DTD/XXE payload");
+
+                    // 11i: Unity Registry unlocker blocks non-Unity registry subkeys
+                    bool regBlocked = false;
+                    try
+                    {
+                        secGalEngine.UnlockUnityRegistryFlags("Software\\Microsoft\\Windows", tempDir);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        regBlocked = true;
+                    }
+                    Assert(regBlocked, "UnlockUnityRegistryFlags failed to block non-Unity registry key");
+                }
+
+                Console.WriteLine("[PASS] Test 11: Fase 1 Security Hardening (Host/Origin/Token 403, Size 400/413, Safe XML, Registry Guard)");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("[FAIL] Test 11 (Security Hardening): " + ex.Message);
+                failed++;
+            }
+
             timeMachine.Dispose();
             try { Directory.Delete(tempDir, true); } catch { }
 
@@ -437,6 +527,46 @@ namespace AetherSave.Core
         private static void Assert(bool cond, string msg)
         {
             if (!cond) throw new Exception(msg);
+        }
+
+        private static int PickFreeLoopbackPort()
+        {
+            TcpListener tl = new TcpListener(IPAddress.Loopback, 0);
+            tl.Start();
+            int p = ((IPEndPoint)tl.LocalEndpoint).Port;
+            tl.Stop();
+            return p;
+        }
+
+        private static string SendRawHttp(int port, string rawRequest)
+        {
+            using (TcpClient client = new TcpClient())
+            {
+                client.Connect(IPAddress.Loopback, port);
+                client.ReceiveTimeout = 5000;
+                client.SendTimeout = 5000;
+                NetworkStream ns = client.GetStream();
+                byte[] reqBytes = Encoding.ASCII.GetBytes(rawRequest);
+                ns.Write(reqBytes, 0, reqBytes.Length);
+                ns.Flush();
+
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    byte[] buf = new byte[4096];
+                    int r;
+                    while ((r = ns.Read(buf, 0, buf.Length)) > 0)
+                        ms.Write(buf, 0, r);
+                    return Encoding.UTF8.GetString(ms.ToArray());
+                }
+            }
+        }
+
+        private static string FirstLine(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "<empty>";
+            int idx = s.IndexOf('\r');
+            if (idx < 0) idx = s.IndexOf('\n');
+            return idx > 0 ? s.Substring(0, idx) : s;
         }
 
         private static byte[] BuildSyntheticUnrealGvasWithStruct(string playerTitle, int gold, float maxHp, bool godMode)

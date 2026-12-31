@@ -1,3 +1,19 @@
+// SECURITY: every request from the AetherSave UI carries X-Aether: 1 and the per-session X-Aether-Token.
+// The local server rejects /api/ calls without valid headers and token, blocking CSRF/cross-origin websites.
+(function () {
+  var originalFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    init = init || {};
+    var headers = new Headers(init.headers || {});
+    headers.set("X-Aether", "1");
+    if (window.__AETHER_TOKEN__) {
+      headers.set("X-Aether-Token", window.__AETHER_TOKEN__);
+    }
+    init.headers = headers;
+    return originalFetch(input, init);
+  };
+})();
+
 (function () {
   "use strict";
 

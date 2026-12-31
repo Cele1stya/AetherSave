@@ -466,10 +466,36 @@ namespace AetherSave.Engines
 
         public int UnlockUnityRegistryFlags(string registrySubKey, string backupDir)
         {
-            if (string.IsNullOrEmpty(registrySubKey) || !registrySubKey.StartsWith("Software\\", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(registrySubKey))
                 throw new ArgumentException("SubKey Registry tidak valid.");
 
-            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(registrySubKey, true))
+            string trimmed = registrySubKey.Trim();
+            if (trimmed.Contains("..") || trimmed.Contains("/") || trimmed.StartsWith("\\") || trimmed.EndsWith("\\"))
+                throw new InvalidOperationException("Akses ditolak: format SubKey Registry tidak valid.");
+
+            string[] parts = trimmed.Split('\\');
+            if (parts.Length != 3 ||
+                !parts[0].Equals("Software", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrEmpty(parts[1]) ||
+                string.IsNullOrEmpty(parts[2]))
+                throw new InvalidOperationException("Akses ditolak: SubKey Registry harus berformat Software\\Studio\\Game.");
+
+            List<Dictionary<string, object>> verifiedGames = ScanUnityRegistryGames();
+            string matchedCanonicalKey = null;
+            for (int i = 0; i < verifiedGames.Count; i++)
+            {
+                string candidate = Convert.ToString(verifiedGames[i]["registrySubKey"]);
+                if (string.Equals(candidate, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedCanonicalKey = candidate;
+                    break;
+                }
+            }
+
+            if (string.IsNullOrEmpty(matchedCanonicalKey))
+                throw new InvalidOperationException("Akses ditolak: SubKey Registry bukan milik game Unity yang terverifikasi.");
+
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(matchedCanonicalKey, true))
             {
                 if (key == null) throw new InvalidOperationException("Registry game tidak ditemukan.");
 
